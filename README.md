@@ -1,3 +1,5 @@
+> **已合并：全能版与标准版现在统一发布在一个仓库 [moviepilot-agenttrust-relay](https://github.com/chendouzi111/moviepilot-agenttrust-relay)。请在 MoviePilot 插件市场添加该仓库地址，即可同时看到 `AgentTrustRelay`（全能版）与 `AgentTrustRelayStd`（标准版）。本仓库仅作历史归档。**
+
 # AgentTrustRelay · 微信互联中转全能版
 
 在标准版 `moviepilot-agenttrust-relay` 基础上新增：
