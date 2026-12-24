@@ -84,7 +84,7 @@ curl -X GET "http://127.0.0.1:3000/api/v1/plugin/install/AgentTrustRelay?force=t
 4. 在插件页配置并保存：
 
 - `enabled: true`
-- `gateway_url: wss://relay.example.com/api/relay/connector/ws`
+- `gateway_url: relay.example.com  # 只填域名即可，自动识别独立网关/插件版网关`
 - `site_name: 我家的 NAS`
 - `trusted_users`：可使用智能体的普通用户
 - 微信推送相关的小程序 AppID / AppSecret / 模板 ID / Gateway 公开地址不在插件里配置；默认由 Gateway 的 `.env` 提供，可在管理页填写覆盖（不区分跳转版本）
@@ -108,14 +108,14 @@ curl "http://127.0.0.1:3000/api/v1/plugin/AgentTrustRelay/relay/status" \
 
 ## 3. 绑定小程序
 
-1. 在插件页「微信互联中转」打开绑定二维码（页面显示本次安全码，120 秒有效）。
-2. 打开共享版小程序 → 点「绑定 NAS（扫码）」→ 扫描二维码。
+1. 在插件页「微信互联基础版」打开绑定二维码（页面显示本次安全码，120 秒有效）。
+2. 打开MP小程序公共版 → 点「绑定 NAS（扫码）」→ 扫描二维码。
 3. 核对弹窗中的安全码与插件页一致 → 确认绑定。
 4. 选择 NAS → 用 MoviePilot 账号登录。
 
 ## 4. 停用旧插件（可选）
 
-共享版只需要 `AgentTrustRelay`。以下插件可以停用：
+公共版只需要 `AgentTrustRelay`。以下插件可以停用：
 
 - `AgentTrust`（智能体授信）
 - `PTSiteSignIn`（PT 站点签到）

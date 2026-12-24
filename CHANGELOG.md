@@ -2,6 +2,11 @@
 
 ## 2026-12-24
 
+- 项目更名：`AgentTrustRelayStd` 微信互联基础版，`AgentTrustRelay` 微信互联网关版；配套小程序改名为「MP小程序公共版」。
+- 微信互联基础版：插件配置 `gateway_url` 只需填写网关域名，插件自动识别独立网关或插件版网关，并生成对应的 HTTP/WebSocket 地址。
+
+## 2026-12-24
+
 - 插件升级到 1.1.0：移除 `wechat_appid` / `wechat_appsecret` / `wechat_template_id` / `wechat_state` 配置项；微信绑定与订阅消息推送统一通过 Gateway 接口完成。
 - Gateway 新增 `/api/relay/wx/config`、`/api/relay/wx/bind`、`/api/relay/wx/subscribe/send`（站点凭据鉴权）；新增 `RELAY_WX_TEMPLATE_ID`、`RELAY_WX_STATE` 环境变量。
 

@@ -1252,11 +1252,11 @@ th,td{border-bottom:1px solid #2a3140;padding:7px 5px;text-align:left;vertical-a
 td input,td select{width:100%;font-size:12px;padding:5px}
 #login{max-width:380px;margin:10vh auto}#app{display:none}
 </style></head><body>
-<div id="login" class="card"><h1>微信互联中转 · 网关管理</h1>
+<div id="login" class="card"><h1>微信互联网关版 · 网关管理</h1>
 <label>账号</label><input id="lu" autocomplete="username" style="width:100%" placeholder="管理员账号">
 <label>密码</label><input id="lp" type="password" autocomplete="current-password" style="width:100%" placeholder="密码">
 <p class="muted" id="loginMsg"></p><button id="loginBtn" style="width:100%">登录</button></div>
-<div id="app"><div style="display:flex;justify-content:space-between;align-items:center"><h1>微信互联中转 · 网关管理</h1><button class="sec" id="logout">退出</button></div>
+<div id="app"><div style="display:flex;justify-content:space-between;align-items:center"><h1>微信互联网关版 · 网关管理</h1><button class="sec" id="logout">退出</button></div>
 <div class="card"><h2>默认小程序配置（仅显示已覆盖的值；留空使用默认）</h2>
 <div class="row"><div><label>AppID</label><input id="s_appid" placeholder="可留空，填入覆盖当前"></div>
 <div><label>AppSecret（留空不修改）</label><input id="s_secret" placeholder="已加密保存，留空不修改"></div>
@@ -1265,7 +1265,7 @@ td input,td select{width:100%;font-size:12px;padding:5px}
 <div><label>新站点使用默认配置时</label><select id="s_new"><option value="pending">待授权</option><option value="approved">默认已授权</option></select></div></div>
 <div style="margin-top:10px"><button id="saveSettings">保存配置</button> <span class="muted" id="setMsg"></span></div></div>
 
-<div class="card"><h2>中心服务 Hub（多网关共享小程序时使用）</h2>
+<div class="card"><h2>中心服务 Hub（多网关共用 MP小程序公共版时使用）</h2>
 <div class="row"><div><label>启用 Hub 模式</label><select id="h_enabled"><option value="0">关闭（本地小程序配置）</option><option value="1">开启</option></select></div>
 <div><label>Hub 地址</label><input id="h_url" placeholder="https://relay.example.com/hub"></div>
 <div><label>Gateway ID</label><input id="h_gid" placeholder="在 Hub 管理页创建网关后获得"></div>

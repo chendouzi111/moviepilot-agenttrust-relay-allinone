@@ -69,10 +69,10 @@ def cron_from_schedule(date_text: str, time_text: str) -> Tuple[str, str]:
 class AgentTrustRelay(TrustApiMixin, _PluginBase):
     """MoviePilot 微信小程序连接器（端到端加密）+ 小程序整套管理能力（授信/通知/推送/站点/插件/系统）。"""
 
-    plugin_name = "微信互联中转（全能版）"
-    plugin_desc = "全能版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等小程序能力。"
+    plugin_name = "微信互联网关版"
+    plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.2.3"
+    plugin_version = "2.2.4"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -138,9 +138,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             clean_config = {key: value for key, value in config.items() if key not in legacy_wx_keys}
             try:
                 self.update_config(clean_config)
-                logger.info(f"微信互联中转：已从插件配置移除旧版微信密钥项 {legacy_wx_keys}")
+                logger.info(f"微信互联网关版：已从插件配置移除旧版微信密钥项 {legacy_wx_keys}")
             except Exception as error:  # noqa: BLE001
-                logger.warning(f"微信互联中转：清理旧版微信配置失败：{error}")
+                logger.warning(f"微信互联网关版：清理旧版微信配置失败：{error}")
             config = clean_config
         enabled = bool(config.get("enabled"))
         self._site_name = str(config.get("site_name") or "").strip()[:64]
@@ -151,7 +151,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         if self._auto_signin_enabled:
             cron, err = cron_from_schedule(self._auto_signin_date, self._auto_signin_time)
             if err:
-                logger.warning(f"微信互联中转：自动签到时间配置无效：{err}")
+                logger.warning(f"微信互联网关版：自动签到时间配置无效：{err}")
             else:
                 self._auto_signin_cron = cron
         self._hub_enabled = bool(config.get("hub_enabled"))
@@ -215,7 +215,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             try:
                 self.save_data("identity", self._identity)
             except Exception as error:  # noqa: BLE001
-                logger.error(f"微信互联中转：保存站点身份失败：{error}")
+                logger.error(f"微信互联网关版：保存站点身份失败：{error}")
         if not self._identity.get("name"):
             self._identity["name"] = "MoviePilot NAS"
         try:
@@ -229,7 +229,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         try:
             self.save_data("devices", self._devices)
         except Exception as error:  # noqa: BLE001
-            logger.error(f"微信互联中转：保存设备列表失败：{error}")
+            logger.error(f"微信互联网关版：保存设备列表失败：{error}")
 
     def _start_core(self) -> None:
         with self._lock:
@@ -250,7 +250,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 plugin_id=self.__class__.__name__,
             )
             self._core.start()
-            logger.info(f"微信互联中转：连接器已启动 site_id={self._core.site_id} 指纹={self._core.share_code}")
+            logger.info(f"微信互联网关版：连接器已启动 site_id={self._core.site_id} 指纹={self._core.share_code}")
 
     def _ensure_core(self) -> None:
         if not self._enabled:
@@ -295,9 +295,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             started, message = _ss.signin_start(False)
             self.save_data("auto_signin_last", key)
             self.save_data("auto_signin_result", {"time": key, "started": bool(started), "message": str(message)})
-            logger.info(f"微信互联中转：定时自动签到已触发 {key} ({message})")
+            logger.info(f"微信互联网关版：定时自动签到已触发 {key} ({message})")
         except Exception as error:  # noqa: BLE001
-            logger.error(f"微信互联中转：定时自动签到失败：{error}")
+            logger.error(f"微信互联网关版：定时自动签到失败：{error}")
 
     def get_service(self) -> Optional[List[Dict[str, Any]]]:
         services: List[Dict[str, Any]] = []
@@ -308,7 +308,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 services.append(
                     {
                         "id": "AgentTrustRelay.GatewayWatchdog",
-                        "name": "微信互联中转全能版 - 内嵌网关守护",
+                        "name": "微信互联网关版 - 内嵌网关守护",
                         "trigger": IntervalTrigger(seconds=15),
                         "func": self._ensure_embedded_gateway,
                         "kwargs": {},
@@ -318,7 +318,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 services.append(
                     {
                         "id": "AgentTrustRelay.AutoSignIn",
-                        "name": "微信互联中转 - 定时自动站点签到",
+                        "name": "微信互联网关版 - 定时自动站点签到",
                         "trigger": IntervalTrigger(seconds=30),
                         "func": self.auto_signin_tick,
                         "kwargs": {},
@@ -328,7 +328,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 services.append(
                     {
                         "id": "AgentTrustRelay.EsaSync",
-                        "name": "微信互联中转全能版 - ESA/DDNS 自动同步",
+                        "name": "微信互联网关版 - ESA/DDNS 自动同步",
                         "trigger": IntervalTrigger(seconds=60),
                         "func": self.esa_sync_tick,
                         "kwargs": {},
@@ -338,7 +338,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 services.append(
                     {
                         "id": "AgentTrustRelay.Watchdog",
-                        "name": "微信互联中转 - 连接守护",
+                        "name": "微信互联网关版 - 连接守护",
                         "trigger": IntervalTrigger(seconds=30),
                         "func": self._ensure_core,
                         "kwargs": {},
@@ -348,14 +348,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 services.append(
                     {
                         "id": "AgentTrustRelay.WxSubscribePush",
-                        "name": "微信互联中转 - 微信订阅消息推送",
+                        "name": "微信互联网关版 - 微信订阅消息推送",
                         "trigger": IntervalTrigger(seconds=15),
                         "func": self.wx_push_pending,
                         "kwargs": {},
                     }
                 )
         except Exception as error:  # noqa: BLE001
-            logger.error(f"微信互联中转：注册后台服务失败：{error}")
+            logger.error(f"微信互联网关版：注册后台服务失败：{error}")
         return services
 
     def _load_wx_defaults(self) -> None:
@@ -425,10 +425,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     stdout=stderr,
                     stderr=stderr,
                 )
-                logger.info(f"微信互联中转全能版：内嵌 Gateway 已启动 pid={self._gw_proc.pid} port={self._gw_port}")
+                logger.info(f"微信互联网关版：内嵌 Gateway 已启动 pid={self._gw_proc.pid} port={self._gw_port}")
             except Exception as error:  # noqa: BLE001
                 self._gw_proc = None
-                logger.error(f"微信互联中转全能版：启动内嵌 Gateway 失败：{error}")
+                logger.error(f"微信互联网关版：启动内嵌 Gateway 失败：{error}")
 
     def _stop_embedded_gateway_locked(self) -> None:
         proc = self._gw_proc
@@ -494,10 +494,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             result = esa.sync(ipv6, self._ddns_domain, self._origin_domain or self._ddns_domain, self._origin_port)
             result.update({"ok": True, "last_ok": now, "last_attempt": now, "error": ""})
             self.save_data("esa_state", result)
-            logger.info(f"微信互联中转全能版：ESA 同步完成 {result}")
+            logger.info(f"微信互联网关版：ESA 同步完成 {result}")
         except Exception as error:  # noqa: BLE001
             self.save_data("esa_state", {"ok": False, "ipv6": ipv6, "last_attempt": now, "error": str(error)})
-            logger.warning(f"微信互联中转全能版：ESA 同步失败：{error}")
+            logger.warning(f"微信互联网关版：ESA 同步失败：{error}")
 
     async def api_gateway_proxy(self, request: Request, rest: str = "") -> Response:
         """匿名代理到内嵌 Gateway（/api/relay/* 与 /api/admin/*，支持流式响应）。"""
@@ -881,7 +881,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                                     "component": "VSwitch",
                                     "props": {
                                         "model": "hub_enabled",
-                                        "label": "启用中心服务 Hub（多网关共享小程序）",
+                                        "label": "启用中心服务 Hub（多网关共用 MP小程序公共版）",
                                         "hint": "开启后登录与订阅消息经 Hub；AppSecret 只保存在 Hub",
                                         "persistent-hint": True,
                                     },
@@ -972,7 +972,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     "props": {
                         "type": "info",
                         "variant": "tonal",
-                        "text": f"请用微信打开「MoviePilot 助手」小程序，点「绑定 NAS」扫描下方二维码。本次安全码：{data.get('confirm_code') or '-'}（每次刷新随机生成，有效期 {data.get('expires_in', 120)} 秒），请与小程序里显示的安全码核对一致后确认绑定。",
+                        "text": f"请用微信打开「MP小程序公共版」小程序，点「绑定 NAS」扫描下方二维码。本次安全码：{data.get('confirm_code') or '-'}（每次刷新随机生成，有效期 {data.get('expires_in', 120)} 秒），请与小程序里显示的安全码核对一致后确认绑定。",
                     },
                 }
             )
