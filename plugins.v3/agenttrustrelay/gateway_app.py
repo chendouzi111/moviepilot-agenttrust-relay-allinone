@@ -19,6 +19,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional, Tuple
 
@@ -43,6 +44,11 @@ REQ_TIMEOUT = float(os.environ.get("RELAY_REQ_TIMEOUT", "90"))
 ADMIN_PASSWORD = os.environ.get("RELAY_ADMIN_PASSWORD", "")
 ADMIN_USERNAME = os.environ.get("RELAY_ADMIN_USERNAME", "admin").strip() or "admin"
 ADMIN_COOKIE_SECURE = os.environ.get("RELAY_COOKIE_SECURE", "1") not in ("0", "false", "no")
+HUB_ENABLED_ENV = os.environ.get("RELAY_HUB_ENABLED", "0") in ("1", "true", "yes")
+HUB_URL_ENV = os.environ.get("RELAY_HUB_URL", "").strip().rstrip("/")
+HUB_GATEWAY_ID_ENV = os.environ.get("RELAY_HUB_GATEWAY_ID", "").strip()
+HUB_GATEWAY_SECRET_ENV = os.environ.get("RELAY_HUB_GATEWAY_SECRET", "").strip()
+HUB_LEGACY_OPENID_ENV = os.environ.get("RELAY_HUB_LEGACY_OPENID", "0") in ("1", "true", "yes")
 LABEL = "MoviePilot Relay"
 MASTER_KEY_FILE = os.environ.get("RELAY_MASTER_KEY_FILE", os.path.join(os.path.dirname(DB_PATH), "master.key"))
 _MASTER_KEY: Optional[bytes] = None
@@ -227,6 +233,11 @@ def init_db() -> None:
                 action TEXT NOT NULL,
                 detail TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS subject_aliases(
+                legacy_openid TEXT PRIMARY KEY,
+                uid TEXT NOT NULL,
+                migrated_at REAL NOT NULL
+            );
             """
         )
         for col, decl in [
@@ -337,6 +348,100 @@ def wx_default_config() -> Dict[str, str]:
     }
 
 
+def hub_config() -> Dict[str, Any]:
+    """返回当前 Hub 配置。env 非空时以 env（全能版插件配置）为准，否则读管理页设置。"""
+    env_used = bool(HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV)
+    if env_used:
+        return {
+            "enabled": HUB_ENABLED_ENV,
+            "url": HUB_URL_ENV,
+            "gateway_id": HUB_GATEWAY_ID_ENV,
+            "secret": HUB_GATEWAY_SECRET_ENV,
+            "legacy_openid": HUB_LEGACY_OPENID_ENV,
+        }
+    return {
+        "enabled": setting_get("hub_enabled", "0") in ("1", "true", "yes"),
+        "url": setting_get("hub_url", "").strip().rstrip("/"),
+        "gateway_id": setting_get("hub_gateway_id", "").strip(),
+        "secret": dec_secret(setting_get("hub_gateway_secret_enc", "")).strip(),
+        "legacy_openid": setting_get("hub_legacy_openid", "0") in ("1", "true", "yes"),
+    }
+
+
+def hub_ready(cfg: Optional[Dict[str, Any]] = None) -> bool:
+    cfg = cfg or hub_config()
+    return bool(cfg.get("enabled") and cfg.get("url") and cfg.get("gateway_id") and cfg.get("secret"))
+
+
+def _hub_signature(secret: str, method: str, path: str, timestamp: str, body: bytes) -> str:
+    key = sha256_hex(secret)
+    canonical = f"{method.upper()}\n{path}\n{timestamp}\n".encode("utf-8") + body
+    return hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+
+
+async def hub_request(method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 12.0) -> Dict[str, Any]:
+    cfg = hub_config()
+    if not hub_ready(cfg):
+        raise HTTPException(status_code=503, detail="中心服务未配置")
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else b""
+    ts = str(int(time.time()))
+    headers = {
+        "X-Hub-Gateway-Id": cfg["gateway_id"],
+        "X-Hub-Timestamp": ts,
+        "X-Hub-Signature": _hub_signature(cfg["secret"], method, path, ts, body),
+        "Content-Type": "application/json",
+    }
+    url = cfg["url"].rstrip("/") + path
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+            resp = await client.request(method, url, content=body if payload is not None else None, headers=headers)
+    except Exception as error:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"中心服务不可达：{error}") from error
+    try:
+        data = resp.json()
+    except Exception:
+        data = {}
+    if resp.status_code >= 400:
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            detail = detail.get("message") or json.dumps(detail, ensure_ascii=False)
+        raise HTTPException(status_code=resp.status_code if resp.status_code < 500 else 502, detail=str(detail or f"中心服务错误 {resp.status_code}"))
+    return data if isinstance(data, dict) else {"success": True, "data": data}
+
+
+async def hub_exchange_uid(code: str) -> Tuple[str, str]:
+    """用 wx.login code 通过 Hub 换 uid；返回 (uid, legacy_openid)。"""
+    cfg = hub_config()
+    payload: Dict[str, Any] = {"code": code}
+    if cfg.get("legacy_openid"):
+        payload["legacy"] = True
+    result = await hub_request("POST", "/api/hub/v1/auth/exchange", payload)
+    data = result.get("data") or {}
+    uid = str(data.get("uid") or "").strip()
+    if not uid:
+        raise HTTPException(status_code=502, detail="中心服务未返回用户标识")
+    return uid, str(data.get("legacy_openid") or "").strip()
+
+
+def migrate_legacy_openid(uid: str, legacy_openid: str) -> None:
+    """把网关旧数据中的明文 openid 迁移成 Hub 分配的 uid，并记录旧值解析表。"""
+    if not uid or not legacy_openid or uid == legacy_openid:
+        return
+    for table in ("memberships", "devices", "sessions"):
+        try:
+            db_run(f"UPDATE {table} SET openid=? WHERE openid=?", (uid, legacy_openid))
+        except Exception:
+            pass
+    try:
+        db_run(
+            "INSERT INTO subject_aliases(legacy_openid, uid, migrated_at) VALUES(?,?,?) "
+            "ON CONFLICT(legacy_openid) DO UPDATE SET uid=excluded.uid, migrated_at=excluded.migrated_at",
+            (legacy_openid, uid, time.time()),
+        )
+    except Exception:
+        pass
+
+
 def site_wx_config(row: sqlite3.Row) -> Tuple[Dict[str, str], bool]:
     # 自定义小程序统一通过管理页覆盖全局默认配置，不再按站点单独配置
     return wx_default_config(), False
@@ -443,8 +548,14 @@ async def auth_wx(payload: Dict[str, Any]):
     code = str(payload.get("code") or "").strip()
     if not code:
         raise HTTPException(status_code=400, detail="missing code")
-    cfg, _ = config_for_appid(payload.get("appid"))
-    openid = await wx_code_to_openid(code, cfg.get("appid"), cfg.get("secret"))
+    hcfg = hub_config()
+    if hub_ready(hcfg):
+        openid, legacy_openid = await hub_exchange_uid(code)
+        if legacy_openid:
+            migrate_legacy_openid(openid, legacy_openid)
+    else:
+        cfg, _ = config_for_appid(payload.get("appid"))
+        openid = await wx_code_to_openid(code, cfg.get("appid"), cfg.get("secret"))
     token = new_session(openid)
     rows = db_all(
         """
@@ -513,6 +624,22 @@ async def wx_config(
 ):
     """插件查询当前站点使用的微信推送配置是否就绪（不返回任何密钥）。"""
     row = auth_site(x_site_id, x_site_secret)
+    hcfg = hub_config()
+    if hub_ready(hcfg):
+        try:
+            hc = await hub_request("GET", "/api/hub/v1/config", timeout=6)
+            hd = hc.get("data") or {}
+            return {
+                "success": True,
+                "data": {
+                    "ready": bool(hd.get("ready")),
+                    "state": hd.get("state") if hd.get("state") in ("developer", "trial", "formal") else "trial",
+                    "custom": False,
+                    "hub": True,
+                },
+            }
+        except Exception:
+            return {"success": True, "data": {"ready": False, "state": "trial", "custom": False, "hub": True}}
     cfg, is_custom = site_wx_config(row)
     return {
         "success": True,
@@ -520,6 +647,7 @@ async def wx_config(
             "ready": bool(cfg["appid"] and cfg["secret"] and cfg["template_id"]),
             "state": cfg["state"] if cfg["state"] in ("developer", "trial", "formal") else "trial",
             "custom": is_custom,
+            "hub": False,
         },
     }
 
@@ -532,12 +660,85 @@ async def wx_bind(
 ):
     """插件代用户用 wx.login code 换 openid；AppID/AppSecret 不离开 Gateway。"""
     row = auth_site(x_site_id, x_site_secret)
-    cfg, _ = site_wx_config(row)
     code = str(payload.get("code") or "").strip()
     if not code:
         raise HTTPException(status_code=400, detail="missing code")
+    hcfg = hub_config()
+    if hub_ready(hcfg):
+        uid, legacy_openid = await hub_exchange_uid(code)
+        if legacy_openid:
+            migrate_legacy_openid(uid, legacy_openid)
+        return {"success": True, "data": {"uid": uid, "openid": uid}}
+    cfg, _ = site_wx_config(row)
     openid = await wx_code_to_openid(code, cfg.get("appid"), cfg.get("secret"))
     return {"success": True, "data": {"openid": openid}}
+
+
+@app.post("/api/relay/wx/resolve")
+async def wx_resolve_legacy(
+    payload: Dict[str, Any],
+    x_site_id: Optional[str] = Header(None),
+    x_site_secret: Optional[str] = Header(None),
+):
+    """插件用旧 openid 查询迁移后的 uid（仅返回本站点登录迁移过的映射）。"""
+    auth_site(x_site_id, x_site_secret)
+    legacy_values = payload.get("legacy_openids")
+    if not isinstance(legacy_values, list):
+        legacy_values = [payload.get("legacy_openid")] if payload.get("legacy_openid") else []
+    mapping: Dict[str, str] = {}
+    for legacy in legacy_values[:100]:
+        legacy = str(legacy or "").strip()
+        if not legacy:
+            continue
+        row = db_row("SELECT uid FROM subject_aliases WHERE legacy_openid=?", (legacy,))
+        if row:
+            mapping[legacy] = str(row["uid"])
+    return {"success": True, "data": {"mapping": mapping, "hub": hub_ready()}}
+
+
+@app.get("/api/relay/wx/quota")
+async def wx_quota_get(
+    uid: str = "",
+    x_site_id: Optional[str] = Header(None),
+    x_site_secret: Optional[str] = Header(None),
+):
+    """插件查询某用户在当前网关的可用订阅次数（Hub 模式走中心配额）。"""
+    auth_site(x_site_id, x_site_secret)
+    uid = str(uid or "").strip()
+    if not uid:
+        raise HTTPException(status_code=400, detail="missing uid")
+    hcfg = hub_config()
+    if not hub_ready(hcfg):
+        return {"success": True, "data": {"hub": False, "available": None}}
+    result = await hub_request("GET", f"/api/hub/v1/quota?uid={urllib.parse.quote(uid)}", timeout=8)
+    data = dict(result.get("data") or {})
+    data["hub"] = True
+    return {"success": True, "data": data}
+
+
+@app.post("/api/relay/wx/quota")
+async def wx_quota_grant(
+    payload: Dict[str, Any],
+    x_site_id: Optional[str] = Header(None),
+    x_site_secret: Optional[str] = Header(None),
+):
+    """小程序订阅授权成功后，插件上报次数，Hub 模式转给中心记账。"""
+    auth_site(x_site_id, x_site_secret)
+    uid = str(payload.get("uid") or "").strip()
+    if not uid:
+        raise HTTPException(status_code=400, detail="missing uid")
+    hcfg = hub_config()
+    if not hub_ready(hcfg):
+        return {"success": True, "data": {"hub": False}}
+    body = {
+        "uid": uid,
+        "count": payload.get("count") or 1,
+        "event_id": str(payload.get("event_id") or "").strip(),
+    }
+    result = await hub_request("POST", "/api/hub/v1/quota/grant", body, timeout=8)
+    data = dict(result.get("data") or {})
+    data["hub"] = True
+    return {"success": True, "data": data}
 
 
 @app.post("/api/relay/wx/subscribe/send")
@@ -548,15 +749,24 @@ async def wx_subscribe_send(
 ):
     """插件请求发送微信订阅消息；模板 ID、跳转版本、access_token 都由 Gateway 管理。"""
     site = auth_site(x_site_id, x_site_secret)
+    openid = str(payload.get("uid") or payload.get("openid") or "").strip()
+    data = payload.get("data")
+    if not openid or not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="missing uid or data")
+    if len(json.dumps(data, ensure_ascii=False)) > 4096:
+        raise HTTPException(status_code=413, detail="subscribe data too large")
+    hcfg = hub_config()
+    if hub_ready(hcfg):
+        result = await hub_request(
+            "POST",
+            "/api/hub/v1/push/subscribe",
+            {"uid": openid, "site_id": site["site_id"], "site_name": site["name"], "data": data},
+            timeout=15,
+        )
+        return {"success": True, "data": result.get("data") or {}}
     cfg, _ = site_wx_config(site)
     if not (cfg["appid"] and cfg["secret"] and cfg["template_id"]):
         raise HTTPException(status_code=503, detail="wechat subscribe not configured")
-    openid = str(payload.get("openid") or "").strip()
-    data = payload.get("data")
-    if not openid or not isinstance(data, dict):
-        raise HTTPException(status_code=400, detail="missing openid or data")
-    if len(json.dumps(data, ensure_ascii=False)) > 4096:
-        raise HTTPException(status_code=413, detail="subscribe data too large")
     body = {
         "touser": openid,
         "template_id": cfg["template_id"],
@@ -640,6 +850,7 @@ async def site_members(
             "members": [
                 {
                     "openid": m["openid"],
+                    "uid": m["openid"],
                     "role": m["role"],
                     "auth_status": m["auth_status"] or "inherit",
                     "devices": int(m["devices"] or 0),
@@ -1042,13 +1253,22 @@ td input,td select{width:100%;font-size:12px;padding:5px}
 <div><label>新站点使用默认配置时</label><select id="s_new"><option value="pending">待授权</option><option value="approved">默认已授权</option></select></div></div>
 <div style="margin-top:10px"><button id="saveSettings">保存配置</button> <span class="muted" id="setMsg"></span></div></div>
 
+<div class="card"><h2>中心服务 Hub（多网关共享小程序时使用）</h2>
+<div class="row"><div><label>启用 Hub 模式</label><select id="h_enabled"><option value="0">关闭（本地小程序配置）</option><option value="1">开启</option></select></div>
+<div><label>Hub 地址</label><input id="h_url" placeholder="https://relay.example.com/hub"></div>
+<div><label>Gateway ID</label><input id="h_gid" placeholder="在 Hub 管理页创建网关后获得"></div>
+<div><label>Gateway Secret（留空不修改）</label><input id="h_secret" placeholder="已加密保存，留空不修改"></div>
+<div><label>迁移旧 openid 数据</label><select id="h_legacy"><option value="0">关闭</option><option value="1">开启（仅在迁移旧数据时）</option></select></div></div>
+<p class="muted">开启后登录和订阅消息经 Hub；AppSecret 只保存在 Hub，网关不再保存 openid。由环境变量配置时此卡片只读。</p>
+<div style="margin-top:10px"><button id="saveHub">保存 Hub 配置</button> <span class="muted" id="hubMsg"></span></div></div>
+
 <div class="card"><h2>管理员账号</h2>
 <div class="row"><div><label>账号</label><input id="a_user"></div><div><label>当前密码</label><input id="a_cur" type="password" autocomplete="current-password"></div>
 <div><label>新密码（留空不修改，至少 8 位）</label><input id="a_new" type="password" autocomplete="new-password"></div></div>
 <div style="margin-top:10px"><button id="saveAccount">保存账号/密码</button> <span class="muted" id="accMsg"></span></div></div>
 
 <div class="card"><h2>站点授权</h2><div class="tblwrap"><table id="siteTable"><thead><tr>
-<th>站点名称</th><th>openid</th><th>可绑定数</th><th>授权状态</th><th>用户授权</th><th>保存</th></tr></thead><tbody></tbody></table></div>
+<th>站点名称</th><th>用户标识</th><th>可绑定数</th><th>授权状态</th><th>用户授权</th><th>保存</th></tr></thead><tbody></tbody></table></div>
 <p class="muted">点击站点名称展开其他已绑定用户。第一个用户为站点管理员；后续用户为普通用户，只能设置用户授权，不能修改可绑定数。</p></div>
 
 <div class="card"><h2>最近管理操作</h2><div id="audit" class="muted"></div></div></div>
@@ -1073,12 +1293,16 @@ async function boot(){try{const d=await api('/api/admin/me');csrf=d.csrf;showApp
 async function load(){const d=await api('/api/admin/overview');SITES=d.sites||[];
  s_appid.value=(d.defaults&&d.defaults.appid)||'';s_secret.value='';s_tpl.value=(d.defaults&&d.defaults.template_id)||'';s_base.value=(d.defaults&&d.defaults.public_base_url)||'';s_new.value=(d.defaults&&d.defaults.new_site_auth)||'pending';
  document.getElementById('a_user').value=(d.admin&&d.admin.username)||'';
+ const h=d.hub||{};document.getElementById('h_enabled').value=h.enabled?'1':'0';document.getElementById('h_url').value=h.url||'';document.getElementById('h_gid').value=h.gateway_id||'';document.getElementById('h_secret').value='';document.getElementById('h_legacy').value=h.legacy_openid?'1':'0';
+ document.getElementById('h_secret').placeholder=h.secret_configured?'已加密保存，留空不修改':'未配置';
+ for(const id of ['h_enabled','h_url','h_gid','h_secret','h_legacy','saveHub']){document.getElementById(id).disabled=!!h.env_locked;}
  document.getElementById('s_appid').placeholder=d.defaults.appid_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
  document.getElementById('s_secret').placeholder=d.defaults.secret_overridden?'已覆盖并加密保存，留空不修改':(d.defaults.secret_configured?'留空使用默认小程序密钥':'未配置，可填写 AppSecret');
  document.getElementById('s_tpl').placeholder=d.defaults.template_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
  document.getElementById('s_base').placeholder=d.defaults.public_base_url_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
  renderTable();renderAudit(d.audit||[]);}
 document.getElementById('saveSettings').onclick=async()=>{try{const body={wx_appid:val('s_appid'),wx_appsecret:val('s_secret'),wx_template_id:val('s_tpl'),public_base_url:val('s_base'),new_site_auth:val('s_new')};await api('/api/admin/settings',{method:'PUT',body:JSON.stringify(body)});document.getElementById('setMsg').textContent='已保存';await load();}catch(e){document.getElementById('setMsg').textContent=e.message;}};
+document.getElementById('saveHub').onclick=async()=>{try{const body={hub_enabled:val('h_enabled')==='1',hub_url:val('h_url'),hub_gateway_id:val('h_gid'),hub_legacy_openid:val('h_legacy')==='1'};const sec=val('h_secret');if(sec)body.hub_gateway_secret=sec;await api('/api/admin/hub',{method:'PUT',body:JSON.stringify(body)});document.getElementById('hubMsg').textContent='已保存';await load();}catch(e){document.getElementById('hubMsg').textContent=e.message;}};
 document.getElementById('saveAccount').onclick=async()=>{try{const body={username:val('a_user'),current_password:document.getElementById('a_cur').value,new_password:document.getElementById('a_new').value};const d=await api('/api/admin/account',{method:'PUT',body:JSON.stringify(body)});alert(d.password_changed?'账号/密码已修改，请重新登录':'账号已修改，请重新登录');location.reload();}catch(e){document.getElementById('accMsg').textContent=e.message;}};
 function renderTable(){const tb=document.querySelector('#siteTable tbody');tb.innerHTML='';
  for(const s of SITES){const ms=s.members||[];const first=ms.length?ms[0]:{openid:'',auth_status:'inherit'};const id='m_'+s.site_id;
@@ -1285,6 +1509,12 @@ def _admin_overview() -> Dict[str, Any]:
             "new_site_auth": setting_get("new_site_auth", "pending"),
         },
         "admin": {"username": setting_get("admin_username", ADMIN_USERNAME)},
+        "hub": {
+            **hub_config(),
+            "secret_configured": bool(hub_config().get("secret")),
+            "secret": "",
+            "env_locked": bool(HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV),
+        },
         "sites": sites,
         "audit": [{"ts": r["ts"], "actor": r["actor"], "action": r["action"], "detail": r["detail"]} for r in audit_rows],
     }
@@ -1294,6 +1524,39 @@ def _admin_overview() -> Dict[str, Any]:
 async def admin_overview(request: Request):
     _admin_require(request)
     return {"success": True, "data": _admin_overview()}
+
+
+@app.put("/api/admin/hub")
+async def admin_hub_update(request: Request, payload: Dict[str, Any]):
+    _admin_require(request, csrf=True)
+    if HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV:
+        raise HTTPException(status_code=409, detail="当前由部署环境变量配置 Hub，请在插件配置中修改")
+    if "hub_enabled" in payload:
+        setting_set("hub_enabled", "1" if payload["hub_enabled"] else "0")
+    if "hub_url" in payload:
+        url = str(payload["hub_url"] or "").strip().rstrip("/")
+        if url and not url.startswith("https://"):
+            raise HTTPException(status_code=400, detail="Hub 地址必须为 https:// 地址")
+        setting_set("hub_url", url)
+    if "hub_gateway_id" in payload:
+        setting_set("hub_gateway_id", str(payload["hub_gateway_id"] or "").strip())
+    if "hub_gateway_secret" in payload:
+        secret = str(payload["hub_gateway_secret"] or "").strip()
+        if secret:
+            setting_set("hub_gateway_secret_enc", enc_secret(secret), encrypted=True)
+    if "hub_legacy_openid" in payload:
+        setting_set("hub_legacy_openid", "1" if payload["hub_legacy_openid"] else "0")
+    audit("admin", "update_hub_settings", {k: ("***" if "secret" in k else payload[k]) for k in payload})
+    cfg = hub_config()
+    return {
+        "success": True,
+        "data": {
+            **cfg,
+            "secret": "",
+            "secret_configured": bool(cfg.get("secret")),
+            "env_locked": False,
+        },
+    }
 
 
 @app.put("/api/admin/settings")

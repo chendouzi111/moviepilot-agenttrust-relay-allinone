@@ -72,7 +72,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联中转（全能版）"
     plugin_desc = "全能版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等小程序能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.1.0"
+    plugin_version = "2.2.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -91,6 +91,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _auto_signin_date = ""
     _auto_signin_time = "08:00"
     _auto_signin_cron = ""
+    _hub_enabled = False
+    _hub_url = ""
+    _hub_gateway_id = ""
+    _hub_gateway_secret = ""
+    _hub_legacy_openid = False
     _gw_proc: Optional[subprocess.Popen] = None
     _gw_port = 18778
     _aliyun_ak = ""
@@ -117,6 +122,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._auto_signin_date = ""
         self._auto_signin_time = "08:00"
         self._auto_signin_cron = ""
+        self._hub_enabled = False
+        self._hub_url = ""
+        self._hub_gateway_id = ""
+        self._hub_gateway_secret = ""
+        self._hub_legacy_openid = False
         if not config:
             self.init_trust_config({})
             return
@@ -144,6 +154,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 logger.warning(f"微信互联中转：自动签到时间配置无效：{err}")
             else:
                 self._auto_signin_cron = cron
+        self._hub_enabled = bool(config.get("hub_enabled"))
+        self._hub_url = str(config.get("hub_url") or "https://relay.example.com/hub").strip().rstrip("/")
+        self._hub_gateway_id = str(config.get("hub_gateway_id") or "").strip()
+        self._hub_gateway_secret = str(config.get("hub_gateway_secret") or "").strip()
+        self._hub_legacy_openid = bool(config.get("hub_legacy_openid"))
         self._aliyun_ak = str(config.get("aliyun_access_key_id") or "").strip()
         self._aliyun_sk = str(config.get("aliyun_access_key_secret") or "").strip()
         self._ddns_domain = str(config.get("ddns_domain") or "").strip().lower()
@@ -380,6 +395,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "RELAY_WX_STATE": "formal",
                 "RELAY_EMBEDDED_HOST": "127.0.0.1",
                 "RELAY_EMBEDDED_PORT": str(self._gw_port),
+                "RELAY_HUB_ENABLED": "1" if self._hub_enabled else "0",
+                "RELAY_HUB_URL": self._hub_url,
+                "RELAY_HUB_GATEWAY_ID": self._hub_gateway_id,
+                "RELAY_HUB_GATEWAY_SECRET": self._hub_gateway_secret,
+                "RELAY_HUB_LEGACY_OPENID": "1" if self._hub_legacy_openid else "0",
             }
         )
         return env
@@ -853,6 +873,35 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                                     },
                                 }],
                             },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [{
+                                    "component": "VSwitch",
+                                    "props": {
+                                        "model": "hub_enabled",
+                                        "label": "启用中心服务 Hub（多网关共享小程序）",
+                                        "hint": "开启后登录与订阅消息经 Hub；AppSecret 只保存在 Hub",
+                                        "persistent-hint": True,
+                                    },
+                                }],
+                            },
+                            field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）"),
+                            field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得"),
+                            field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password"),
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [{
+                                    "component": "VSwitch",
+                                    "props": {
+                                        "model": "hub_legacy_openid",
+                                        "label": "迁移网关旧 openid 数据",
+                                        "hint": "仅切换 Hub 时迁移旧绑定使用，完成后关闭",
+                                        "persistent-hint": True,
+                                    },
+                                }],
+                            },
                         ],
                     }
                 ],
@@ -874,6 +923,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "auto_signin_enabled": False,
             "auto_signin_date": "",
             "auto_signin_time": "08:00",
+            "hub_enabled": False,
+            "hub_url": "https://relay.example.com/hub",
+            "hub_gateway_id": "",
+            "hub_gateway_secret": "",
+            "hub_legacy_openid": False,
             "trusted_users": [],
         }
         return form, defaults
@@ -983,7 +1037,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     "props": {"hover": True},
                     "content": [
                         {"component": "thead", "content": [{"component": "tr", "content": [
-                            {"component": "th", "text": "已绑定用户 openid"},
+                            {"component": "th", "text": "已绑定用户标识"},
                             {"component": "th", "text": "角色"},
                             {"component": "th", "text": "用户授权"},
                             {"component": "th", "text": "设备数"},

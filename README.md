@@ -31,3 +31,11 @@
 ## 隐私
 
 本仓库为公开仓库，不包含真实域名、AppID、AccessKey、密码等个人信息。
+
+
+## 中心服务 Hub（可选）
+
+多个网关共享同一个小程序时，可启用 Hub 模式：AppID/AppSecret 只保存在 Hub，网关通过 `gateway_id + gateway_secret` 调 Hub 换取网关专属用户标识 `uid`，订阅消息配额和发送也由 Hub 统一管理。未开启时保持原有单机模式。
+
+- Hub 仓库：https://github.com/chendouzi111/moviepilot-agenttrust-hub
+- 标准版在网关管理页填写 Hub 地址、Gateway ID、Gateway Secret；全能版在插件配置中填写。
