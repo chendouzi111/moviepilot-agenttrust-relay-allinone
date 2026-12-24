@@ -72,7 +72,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联中转（全能版）"
     plugin_desc = "全能版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等小程序能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.2.2"
+    plugin_version = "2.2.3"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
