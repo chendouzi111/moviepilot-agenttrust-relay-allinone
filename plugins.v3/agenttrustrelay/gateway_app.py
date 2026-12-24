@@ -250,6 +250,7 @@ def init_db() -> None:
             ("default_auth", "TEXT NOT NULL DEFAULT 'approved'"),
             ("site_enabled", "INTEGER NOT NULL DEFAULT 1"),
             ("mp_plugin_id", "TEXT NOT NULL DEFAULT 'AgentTrustRelay'"),
+            ("bind_code", "TEXT NOT NULL DEFAULT ''"),
         ]:
             _add_col(db, "sites", col, decl)
         _add_col(db, "memberships", "auth_status", "TEXT NOT NULL DEFAULT 'inherit'")
@@ -582,6 +583,7 @@ async def auth_wx(payload: Dict[str, Any]):
             "device_pubkey": r["device_pubkey"],
             "role": r["role"],
             "plugin_id": (r["mp_plugin_id"] if "mp_plugin_id" in r.keys() else "") or "AgentTrustRelay",
+            "bind_code": (r["bind_code"] if "bind_code" in r.keys() else "") or "",
             "online": r["site_id"] in sites_ws,
         }
         for r in visible
@@ -613,6 +615,7 @@ async def list_sites(authorization: str = Header(None)):
             "device_pubkey": r["device_pubkey"],
             "role": r["role"],
             "plugin_id": (r["mp_plugin_id"] if "mp_plugin_id" in r.keys() else "") or "AgentTrustRelay",
+            "bind_code": (r["bind_code"] if "bind_code" in r.keys() else "") or "",
             "online": r["site_id"] in sites_ws,
         }
         for r in rows if wx_authorized(openid, r)
@@ -1031,6 +1034,7 @@ async def pair_complete(payload: Dict[str, Any], authorization: Optional[str] = 
                 (device_id, site_id, openid, device_pubkey, now),
             )
         db.execute("UPDATE pair_tokens SET used=1 WHERE token_hash=?", (sha256_hex(token),))
+        db.execute("UPDATE sites SET bind_code=? WHERE site_id=?", (confirm_code_of(token, site_id), site_id))
     site = db_row("SELECT * FROM sites WHERE site_id=?", (site_id,))
     return {
         "success": True,
@@ -1039,6 +1043,7 @@ async def pair_complete(payload: Dict[str, Any], authorization: Optional[str] = 
             "name": site["name"],
             "pubkey": site["pubkey"],
             "fingerprint": site["fingerprint"],
+            "bind_code": site["bind_code"] if "bind_code" in site.keys() else "",
             "device_id": device_id,
         },
     }

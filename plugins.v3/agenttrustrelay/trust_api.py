@@ -414,7 +414,7 @@ class TrustApiMixin:
             quotas[username] = max(0, int(hdata.get("available") or 0))
             self.save_data(self._DATA_QUOTA, quotas)
             return {"success": True, "data": {"quota": quotas[username], "hub": True}}
-        quotas[username] = min(50, quotas.get(username, 0) + count)
+        quotas[username] = min(200, quotas.get(username, 0) + count)
         self.save_data(self._DATA_QUOTA, quotas)
         return {"success": True, "data": {"quota": quotas[username]}}
 
