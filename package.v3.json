@@ -21,6 +21,8 @@
       "v2.2.1": "连接器上报 plugin_id；插件页显示站点指纹和本次安全码",
       "v2.2.2": "订阅次数上限 200；绑定安全码回传；插件页恢复仅展示安全码",
       "v2.2.3": "优化插件包体积（移除冗余站点规则文件）"
-    }
+    },
+    "release": true,
+    "plugin_readme": "https://raw.githubusercontent.com/chendouzi111/moviepilot-agenttrust-relay-allinone/main/plugins.v3/agenttrustrelay/README.md"
   }
 }
