@@ -77,6 +77,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _wx_secret = ""
     _wx_template_id = ""
     _public_base_url = ""
+    _wx_default_appid = ""
+    _wx_default_secret = ""
+    _wx_default_template_id = ""
     _plugin_dir = _PKG_DIR
 
     def init_plugin(self, config: Optional[dict] = None):
@@ -110,9 +113,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except (TypeError, ValueError):
             self._origin_port = 3000
         self._ipv6_file = str(config.get("ipv6_file") or "/config/relay-allinone-host-ipv6.txt").strip()
-        self._wx_appid = str(config.get("wx_appid") or "").strip()
-        self._wx_secret = str(config.get("wx_appsecret") or "").strip()
-        self._wx_template_id = str(config.get("wx_template_id") or "").strip()
+        self._load_wx_defaults()
+        # 插件设置里的 wx_* 字段只表示覆盖值；为空时使用隐藏的部署默认小程序配置
+        self._wx_appid = str(config.get("wx_appid") or "").strip() or self._wx_default_appid
+        self._wx_secret = str(config.get("wx_appsecret") or "").strip() or self._wx_default_secret
+        self._wx_template_id = str(config.get("wx_template_id") or "").strip() or self._wx_default_template_id
         self._public_base_url = str(config.get("public_base_url") or "").strip().rstrip("/")
         self.init_trust_config(config)
         self._prepare_identity()
@@ -237,6 +242,21 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except Exception as error:  # noqa: BLE001
             logger.error(f"微信互联中转：注册后台服务失败：{error}")
         return services
+
+    def _load_wx_defaults(self) -> None:
+        """读取部署默认小程序配置（不出现在插件设置表单中，仅用于被设置覆盖前的默认值）。"""
+        self._wx_default_appid = ""
+        self._wx_default_secret = ""
+        self._wx_default_template_id = ""
+        try:
+            with open("/config/relay-allinone/wx-default.json", "r") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                self._wx_default_appid = str(data.get("appid") or "").strip()
+                self._wx_default_secret = str(data.get("appsecret") or "").strip()
+                self._wx_default_template_id = str(data.get("template_id") or "").strip()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ all-in-one embedded gateway
     def _gateway_env(self) -> Dict[str, str]:
