@@ -132,7 +132,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             except Exception as error:  # noqa: BLE001
                 logger.warning(f"微信互联中转：清理旧版微信配置失败：{error}")
             config = clean_config
-        self._enabled = bool(config.get("enabled"))
+        enabled = bool(config.get("enabled"))
         self._site_name = str(config.get("site_name") or "").strip()[:64]
         self._auto_signin_enabled = bool(config.get("auto_signin_enabled"))
         self._auto_signin_date = str(config.get("auto_signin_date") or "").strip()
@@ -161,9 +161,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._public_base_url = str(config.get("public_base_url") or "").strip().rstrip("/")
         self.init_trust_config(config)
         self._prepare_identity()
+        # 全部配置与身份就绪后再置为启用，避免配置保存/热重载期间旧守护线程用空地址启动连接器
+        self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        self._enabled = enabled
         if self._enabled:
-            # 全能版：内嵌 Gateway 固定走本机回环，不再使用外部 gateway_url
-            self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
             self._start_embedded_gateway()
             self._start_core()
 
@@ -217,8 +218,15 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     def _start_core(self) -> None:
         with self._lock:
+            if not self._gateway_url.startswith(("ws://", "wss://")):
+                self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
             if self._core is not None and self._core.is_alive():
-                return
+                if getattr(self._core, "gateway_url", "") == self._gateway_url:
+                    return
+                try:
+                    self._core.stop()
+                except Exception:
+                    pass
             self._core = RelayConnectorCore(
                 gateway_url=self._gateway_url,
                 identity=self._identity,
@@ -229,9 +237,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             logger.info(f"微信互联中转：连接器已启动 site_id={self._core.site_id} 指纹={self._core.share_code}")
 
     def _ensure_core(self) -> None:
-        if not (self._enabled and self._gateway_url):
+        if not self._enabled:
             return
-        if self._core is None or not self._core.is_alive():
+        if not self._gateway_url.startswith(("ws://", "wss://")):
+            self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        # 先确保内嵌网关存活，再检查连接器，避免连接器先于网关启动后进入异常重连
+        self._start_embedded_gateway()
+        core = self._core
+        if core is None or not core.is_alive() or getattr(core, "gateway_url", "") != self._gateway_url:
             self._start_core()
 
     def auto_signin_tick(self) -> None:
