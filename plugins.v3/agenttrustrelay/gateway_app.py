@@ -249,6 +249,7 @@ def init_db() -> None:
             ("wx_state", "TEXT NOT NULL DEFAULT 'trial'"),
             ("default_auth", "TEXT NOT NULL DEFAULT 'approved'"),
             ("site_enabled", "INTEGER NOT NULL DEFAULT 1"),
+            ("mp_plugin_id", "TEXT NOT NULL DEFAULT 'AgentTrustRelay'"),
         ]:
             _add_col(db, "sites", col, decl)
         _add_col(db, "memberships", "auth_status", "TEXT NOT NULL DEFAULT 'inherit'")
@@ -580,6 +581,7 @@ async def auth_wx(payload: Dict[str, Any]):
             "device_id": r["device_id"],
             "device_pubkey": r["device_pubkey"],
             "role": r["role"],
+            "plugin_id": (r["mp_plugin_id"] if "mp_plugin_id" in r.keys() else "") or "AgentTrustRelay",
             "online": r["site_id"] in sites_ws,
         }
         for r in visible
@@ -610,6 +612,7 @@ async def list_sites(authorization: str = Header(None)):
             "device_id": r["device_id"],
             "device_pubkey": r["device_pubkey"],
             "role": r["role"],
+            "plugin_id": (r["mp_plugin_id"] if "mp_plugin_id" in r.keys() else "") or "AgentTrustRelay",
             "online": r["site_id"] in sites_ws,
         }
         for r in rows if wx_authorized(openid, r)
@@ -1136,6 +1139,9 @@ async def connector_ws(ws: WebSocket):
         secret = str(hello.get("secret") or "").strip()
         name = str(hello.get("name") or "").strip()[:64]
         pubkey = str(hello.get("pubkey") or "").strip()
+        plugin_id = str(hello.get("plugin_id") or "").strip()[:64]
+        if plugin_id and not all(ch.isalnum() or ch == "_" for ch in plugin_id):
+            plugin_id = ""
         if not site_id or not secret or len(site_id) > 64 or not pubkey:
             await ws.close(code=4002)
             return
@@ -1156,9 +1162,10 @@ async def connector_ws(ws: WebSocket):
             if final_name and db_row("SELECT site_id FROM sites WHERE lower(name)=lower(?) AND site_id<>?", (final_name, site_id)):
                 await ws.close(code=4005)
                 return
+            update_plugin_id = plugin_id or str(existing["mp_plugin_id"] or "AgentTrustRelay")
             db_run(
-                "UPDATE sites SET name=?, pubkey=?, fingerprint=?, last_seen=? WHERE site_id=?",
-                (final_name, pubkey, fp, time.time(), site_id),
+                "UPDATE sites SET name=?, pubkey=?, fingerprint=?, last_seen=?, mp_plugin_id=? WHERE site_id=?",
+                (final_name, pubkey, fp, time.time(), update_plugin_id, site_id),
             )
         else:
             if not name:
@@ -1171,9 +1178,9 @@ async def connector_ws(ws: WebSocket):
             if default_auth not in ("pending", "approved"):
                 default_auth = "pending"
             db_run(
-                "INSERT INTO sites(site_id, name, secret_hash, pubkey, fingerprint, created_at, last_seen, default_auth, max_openids, site_enabled) "
-                "VALUES(?,?,?,?,?,?,?,?,?,1)",
-                (site_id, name, sha256_hex(secret), pubkey, fp, time.time(), time.time(), default_auth, 1),
+                "INSERT INTO sites(site_id, name, secret_hash, pubkey, fingerprint, created_at, last_seen, default_auth, max_openids, site_enabled, mp_plugin_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,1,?)",
+                (site_id, name, sha256_hex(secret), pubkey, fp, time.time(), time.time(), default_auth, 1, plugin_id or "AgentTrustRelay"),
             )
         sites_ws[site_id] = ws
         sites_ws_lock.setdefault(site_id, asyncio.Lock())

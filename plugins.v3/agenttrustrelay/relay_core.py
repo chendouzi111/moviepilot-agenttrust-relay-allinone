@@ -66,8 +66,10 @@ class RelayConnectorCore:
         local_port: int = 3000,
         save_devices: Optional[Callable[[Dict[str, str]], None]] = None,
         on_status: Optional[Callable[[bool, str], None]] = None,
+        plugin_id: str = "AgentTrustRelay",
     ):
         self.gateway_url = gateway_url.strip()
+        self.plugin_id = (plugin_id or "AgentTrustRelay").strip()[:64]
         self.identity = identity
         self.devices = dict(devices or {})
         self.local_host = local_host
@@ -172,6 +174,7 @@ class RelayConnectorCore:
             "secret": self.secret,
             "name": self.identity.get("name") or self.site_id,
             "pubkey": self.pub_b64,
+            "plugin_id": self.plugin_id,
         }
         self._send_json(hello)
         deadline = time.time() + 10
