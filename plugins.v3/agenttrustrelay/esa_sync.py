@@ -16,6 +16,7 @@ class AliyunESAError(Exception):
 
 class AliyunESA:
     ENDPOINT = "https://esa.cn-hangzhou.aliyuncs.com/"
+    ALIDNS_ENDPOINT = "https://alidns.aliyuncs.com/"
 
     def __init__(self, access_key_id: str, access_key_secret: str):
         if not access_key_id or not access_key_secret:
@@ -64,6 +65,99 @@ class AliyunESA:
         if isinstance(result, dict) and result.get("Code") and not result.get("RequestId"):
             raise AliyunESAError(str(result.get("Message") or result.get("Code")))
         return result
+
+    def alidns_rpc(self, action: str, params: dict = None, version: str = "2015-01-09", method: str = "GET") -> dict:
+        """调用阿里云 DNS（云解析）API；ESA 采用 CNAME 接入时需要自动维护 CNAME。"""
+        p = {
+            "Format": "JSON",
+            "Version": version,
+            "AccessKeyId": self.ak,
+            "SignatureMethod": "HMAC-SHA1",
+            "Timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "SignatureVersion": "1.0",
+            "SignatureNonce": str(uuid.uuid4()),
+            "Action": action,
+        }
+        for k, v in (params or {}).items():
+            if v is not None:
+                if isinstance(v, bool):
+                    v = "true" if v else "false"
+                p[k] = v
+        canon = "&".join("%s=%s" % (self._pe(k), self._pe(p[k])) for k in sorted(p))
+        string_to_sign = "GET" if method == "GET" else "POST"
+        sts = string_to_sign + "&%2F&" + self._pe(canon)
+        sig = base64.b64encode(hmac.new((self.sk + "&").encode(), sts.encode(), hashlib.sha1).digest()).decode()
+        p["Signature"] = sig
+        data = urllib.parse.urlencode(p).encode()
+        req = urllib.request.Request(self.ALIDNS_ENDPOINT + "?" + data.decode(), method="GET") if method == "GET" else urllib.request.Request(
+            self.ALIDNS_ENDPOINT, data=data, method="POST", headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+        except Exception as error:
+            raise AliyunESAError(f"阿里云 DNS API 请求失败：{error}")
+        try:
+            result = json.loads(body)
+        except Exception:
+            raise AliyunESAError("阿里云 DNS API 返回非 JSON")
+        if isinstance(result, dict) and result.get("Code"):
+            raise AliyunESAError(str(result.get("Message") or result.get("Code")))
+        return result
+
+    def ensure_dns_cname(self, site: dict, fqdn: str) -> str:
+        """ESA 站点为 CNAME 接入时，在阿里云 DNS 中确保 fqdn CNAME 到 ESA 边缘域名。"""
+        access = str(site.get("AccessType") or "").strip().upper()
+        zone = str(site.get("CnameZone") or "").strip().strip(".")
+        site_name = str(site.get("SiteName") or "").strip().strip(".")
+        fqdn = str(fqdn or "").strip().lower().strip(".")
+        if access != "CNAME" or not zone or not site_name or not fqdn:
+            return "skipped"
+        if fqdn != site_name and not fqdn.endswith("." + site_name):
+            return "skipped"
+        rr = fqdn[: -len(site_name)].rstrip(".") if fqdn != site_name else "@"
+        target = f"{fqdn}.{zone}"
+        result = self.alidns_rpc(
+            "DescribeDomainRecords",
+            {"DomainName": site_name, "RRKeyWord": rr, "PageSize": 100},
+            method="GET",
+        )
+        records = (result.get("DomainRecords") or {}).get("Record") or []
+        same = [r for r in records if str(r.get("RR") or "").lower() == rr.lower()]
+        cname = next((r for r in same if str(r.get("Type") or "").upper() == "CNAME"), None)
+        if cname:
+            current = str(cname.get("Value") or "").strip().strip(".").lower()
+            if current == target.lower():
+                return "unchanged"
+            self.alidns_rpc(
+                "UpdateDomainRecord",
+                {
+                    "RecordId": str(cname.get("RecordId") or ""),
+                    "RR": rr,
+                    "Type": "CNAME",
+                    "Value": target,
+                    "TTL": 600,
+                    "Line": "default",
+                },
+                method="GET",
+            )
+            return "updated"
+        if same:
+            types = ",".join(sorted({str(r.get("Type") or "") for r in same}))
+            raise AliyunESAError(f"阿里云 DNS 中 {rr} 已存在非 CNAME 记录（{types}），请先手动处理后重试")
+        self.alidns_rpc(
+            "AddDomainRecord",
+            {
+                "DomainName": site_name,
+                "RR": rr,
+                "Type": "CNAME",
+                "Value": target,
+                "TTL": 600,
+                "Line": "default",
+            },
+            method="GET",
+        )
+        return "created"
 
     def find_site(self, domain: str) -> dict:
         sites = self.rpc("ListSites", {"PageNumber": 1, "PageSize": 100}, method="GET").get("Sites", [])
@@ -148,8 +242,10 @@ class AliyunESA:
         # 确保 ddns 记录与回源域名记录都指向当前 IPv6
         result = {"site_id": site_id, "site_name": site_name, "ipv6": ipv6}
         result["ddns_record"] = self.ensure_record(site_id, ddns_domain, ipv6)
+        result["ddns_cname"] = self.ensure_dns_cname(site, ddns_domain)
         if origin_domain and origin_domain.lower() != ddns_domain.lower():
             result["origin_record"] = self.ensure_record(site_id, origin_domain, ipv6)
+            result["origin_cname"] = self.ensure_dns_cname(site, origin_domain)
         result["origin_rule"] = self.ensure_origin(site_id, origin_domain, ddns_domain, origin_port)
         return result
 
