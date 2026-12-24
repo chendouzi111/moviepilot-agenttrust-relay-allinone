@@ -36,6 +36,7 @@ WX_TEMPLATE_ID = os.environ.get("RELAY_WX_TEMPLATE_ID", "").strip()
 WX_STATE = os.environ.get("RELAY_WX_STATE", "trial").strip() or "trial"
 WX_MOCK = os.environ.get("RELAY_WX_MOCK", "0") in ("1", "true", "yes")
 PUBLIC_BASE_URL = os.environ.get("RELAY_PUBLIC_BASE_URL", "https://relay.example.com")
+NEW_SITE_AUTH_DEFAULT = os.environ.get("RELAY_NEW_SITE_AUTH_DEFAULT", "pending").strip() or "pending"
 SESSION_TTL = int(os.environ.get("RELAY_SESSION_TTL", str(30 * 24 * 3600)))
 PAIR_TTL = int(os.environ.get("RELAY_PAIR_TTL", "120"))
 REQ_TIMEOUT = float(os.environ.get("RELAY_REQ_TIMEOUT", "90"))
@@ -248,7 +249,7 @@ def init_db() -> None:
             "wx_template_id": (WX_TEMPLATE_ID, False),
             "wx_state": (WX_STATE, False),
             "public_base_url": (PUBLIC_BASE_URL, False),
-            "new_site_auth": ("pending", False),
+            "new_site_auth": (NEW_SITE_AUTH_DEFAULT if NEW_SITE_AUTH_DEFAULT in ("pending", "approved") else "pending", False),
         }
         for key, (value, encrypted) in defaults.items():
             if not db.execute("SELECT 1 FROM settings WHERE key=?", (key,)).fetchone() and value:
