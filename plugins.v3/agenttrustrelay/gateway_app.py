@@ -613,6 +613,44 @@ async def site_unbind(payload: Dict[str, Any], authorization: Optional[str] = He
     }
 
 
+@app.get("/api/relay/site/members")
+async def site_members(
+    x_site_id: Optional[str] = Header(None),
+    x_site_secret: Optional[str] = Header(None),
+):
+    """插件查询本站点已绑定的微信用户列表（站点凭据鉴权）。"""
+    row = auth_site(x_site_id, x_site_secret)
+    rows = db_all(
+        """
+        SELECT m.openid, m.role, m.auth_status, m.created_at,
+               (SELECT COUNT(*) FROM devices d
+                WHERE d.openid = m.openid AND d.site_id = m.site_id AND d.revoked = 0) AS devices
+        FROM memberships m
+        WHERE m.site_id = ?
+        ORDER BY m.created_at ASC
+        """,
+        (x_site_id,),
+    )
+    return {
+        "success": True,
+        "data": {
+            "site_id": row["site_id"],
+            "site_name": row["name"],
+            "max_openids": int(row["max_openids"] or 1),
+            "members": [
+                {
+                    "openid": m["openid"],
+                    "role": m["role"],
+                    "auth_status": m["auth_status"] or "inherit",
+                    "devices": int(m["devices"] or 0),
+                    "created_at": m["created_at"],
+                }
+                for m in rows
+            ],
+        },
+    }
+
+
 @app.post("/api/relay/site/pair/create")
 async def site_pair_create(
     x_site_id: Optional[str] = Header(None),

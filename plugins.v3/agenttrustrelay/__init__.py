@@ -7,6 +7,7 @@
 import base64
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -44,13 +46,33 @@ except Exception:  # pragma: no cover
     from trust_api import TrustApiMixin
 
 
+def cron_from_schedule(date_text: str, time_text: str) -> Tuple[str, str]:
+    """把用户选择的日期/时间转换为 cron 表达式。返回 (cron, 错误信息)。"""
+    time_text = str(time_text or "").strip() or "08:00"
+    m = re.match(r"^(\d{1,2}):(\d{2})$", time_text)
+    if not m:
+        return "", "执行时间格式应为 HH:MM"
+    hour = int(m.group(1))
+    minute = int(m.group(2))
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+        return "", "执行时间超出范围"
+    date_text = str(date_text or "").strip()
+    if date_text:
+        try:
+            dt = datetime.strptime(date_text, "%Y-%m-%d")
+        except ValueError:
+            return "", "执行日期格式应为 YYYY-MM-DD"
+        return f"{minute} {hour} {dt.day} {dt.month} *", ""
+    return f"{minute} {hour} * * *", ""
+
+
 class AgentTrustRelay(TrustApiMixin, _PluginBase):
     """MoviePilot 微信小程序连接器（端到端加密）+ 小程序整套管理能力（授信/通知/推送/站点/插件/系统）。"""
 
     plugin_name = "微信互联中转（全能版）"
     plugin_desc = "全能版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等小程序能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.0.0"
+    plugin_version = "2.1.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -65,6 +87,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _identity: Dict[str, str] = {}
     _devices: Dict[str, str] = {}
     _lock = threading.RLock()
+    _auto_signin_enabled = False
+    _auto_signin_date = ""
+    _auto_signin_time = "08:00"
+    _auto_signin_cron = ""
     _gw_proc: Optional[subprocess.Popen] = None
     _gw_port = 18778
     _aliyun_ak = ""
@@ -87,6 +113,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._enabled = False
         self._gateway_url = ""
         self._site_name = ""
+        self._auto_signin_enabled = False
+        self._auto_signin_date = ""
+        self._auto_signin_time = "08:00"
+        self._auto_signin_cron = ""
         if not config:
             self.init_trust_config({})
             return
@@ -104,6 +134,16 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             config = clean_config
         self._enabled = bool(config.get("enabled"))
         self._site_name = str(config.get("site_name") or "").strip()[:64]
+        self._auto_signin_enabled = bool(config.get("auto_signin_enabled"))
+        self._auto_signin_date = str(config.get("auto_signin_date") or "").strip()
+        self._auto_signin_time = str(config.get("auto_signin_time") or "08:00").strip() or "08:00"
+        self._auto_signin_cron = ""
+        if self._auto_signin_enabled:
+            cron, err = cron_from_schedule(self._auto_signin_date, self._auto_signin_time)
+            if err:
+                logger.warning(f"微信互联中转：自动签到时间配置无效：{err}")
+            else:
+                self._auto_signin_cron = cron
         self._aliyun_ak = str(config.get("aliyun_access_key_id") or "").strip()
         self._aliyun_sk = str(config.get("aliyun_access_key_secret") or "").strip()
         self._ddns_domain = str(config.get("ddns_domain") or "").strip().lower()
@@ -194,6 +234,42 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         if self._core is None or not self._core.is_alive():
             self._start_core()
 
+    def auto_signin_tick(self) -> None:
+        """每分钟检查一次自动签到计划，命中 cron 且当天未执行时触发签到。"""
+        if not (self._enabled and self._auto_signin_enabled and self._auto_signin_cron):
+            return
+        parts = self._auto_signin_cron.split()
+        if len(parts) != 5:
+            return
+        try:
+            minute, hour, dom, month = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+        except ValueError:
+            return
+        now = datetime.now()
+        today = now.strftime("%Y-%m-%d")
+        if self._auto_signin_date and today != self._auto_signin_date:
+            return
+        if now.minute != minute or now.hour != hour:
+            return
+        if dom != "*" and dom != now.day:
+            return
+        if month != "*" and month != now.month:
+            return
+        key = today + " " + now.strftime("%H:%M")
+        if self.get_data("auto_signin_last") == key:
+            return
+        try:
+            try:
+                from . import selfservice as _ss
+            except Exception:  # pragma: no cover
+                import selfservice as _ss  # type: ignore
+            started, message = _ss.signin_start(False)
+            self.save_data("auto_signin_last", key)
+            self.save_data("auto_signin_result", {"time": key, "started": bool(started), "message": str(message)})
+            logger.info(f"微信互联中转：定时自动签到已触发 {key} ({message})")
+        except Exception as error:  # noqa: BLE001
+            logger.error(f"微信互联中转：定时自动签到失败：{error}")
+
     def get_service(self) -> Optional[List[Dict[str, Any]]]:
         services: List[Dict[str, Any]] = []
         try:
@@ -206,6 +282,16 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "name": "微信互联中转全能版 - 内嵌网关守护",
                         "trigger": IntervalTrigger(seconds=15),
                         "func": self._ensure_embedded_gateway,
+                        "kwargs": {},
+                    }
+                )
+            if self._enabled and self._auto_signin_enabled and self._auto_signin_cron:
+                services.append(
+                    {
+                        "id": "AgentTrustRelay.AutoSignIn",
+                        "name": "微信互联中转 - 定时自动站点签到",
+                        "trigger": IntervalTrigger(seconds=30),
+                        "func": self.auto_signin_tick,
                         "kwargs": {},
                     }
                 )
@@ -739,6 +825,21 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                             field("wx_appsecret", "小程序 AppSecret", "默认小程序 AppSecret", "password"),
                             field("wx_template_id", "订阅消息模板 ID", "订阅消息模板 ID"),
                             field("public_base_url", "小程序访问基础地址", "https://mp.example.com/api/v1/plugin/AgentTrustRelay"),
+                            field("auto_signin_date", "自动签到日期（留空=每天）", "", "date", "留空表示每天执行；选择日期后仅在当天执行一次"),
+                            field("auto_signin_time", "自动签到时间", "08:00", "time", "保存后自动转换为 cron 表达式执行"),
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [{
+                                    "component": "VSwitch",
+                                    "props": {
+                                        "model": "auto_signin_enabled",
+                                        "label": "定时自动站点签到",
+                                        "hint": "开启后按上面日期时间自动执行站点签到",
+                                        "persistent-hint": True,
+                                    },
+                                }],
+                            },
                         ],
                     }
                 ],
@@ -757,6 +858,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "wx_appsecret": "",
             "wx_template_id": "",
             "public_base_url": "",
+            "auto_signin_enabled": False,
+            "auto_signin_date": "",
+            "auto_signin_time": "08:00",
             "trusted_users": [],
         }
         return form, defaults
@@ -826,5 +930,58 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     },
                 }
             )
+        if self._auto_signin_enabled and self._auto_signin_cron:
+            date_text = self._auto_signin_date or "每天"
+            schedule_text = f"定时自动签到：{date_text} {self._auto_signin_time} 执行（cron: {self._auto_signin_cron}）"
+            last = self.get_data("auto_signin_result")
+            if isinstance(last, dict) and last.get("time"):
+                schedule_text += f"；最近触发：{last.get('time')}（{last.get('message')}）"
+        elif self._auto_signin_enabled:
+            schedule_text = "定时自动签到配置无效：请检查执行日期与时间格式。"
+        else:
+            schedule_text = "定时自动签到：未开启"
+        comps.append({"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": schedule_text}})
+        try:
+            members_resp = self._gateway_request("/api/relay/site/members", timeout=5)
+            mdata = members_resp.get("data") or {}
+            members = mdata.get("members") or []
+            comps.append({
+                "component": "VAlert",
+                "props": {
+                    "type": "info",
+                    "variant": "tonal",
+                    "text": f"站点已绑定用户：{len(members)} / 上限 {mdata.get('max_openids', 1)} 人",
+                },
+            })
+            if members:
+                rows = []
+                for member in members:
+                    rows.append({
+                        "component": "tr",
+                        "content": [
+                            {"component": "td", "text": str(member.get("openid") or "")},
+                            {"component": "td", "text": "管理员" if member.get("role") == "owner" else "普通用户"},
+                            {"component": "td", "text": str(member.get("auth_status") or "inherit")},
+                            {"component": "td", "text": str(member.get("devices") or 0)},
+                        ],
+                    })
+                comps.append({
+                    "component": "VTable",
+                    "props": {"hover": True},
+                    "content": [
+                        {"component": "thead", "content": [{"component": "tr", "content": [
+                            {"component": "th", "text": "已绑定用户 openid"},
+                            {"component": "th", "text": "角色"},
+                            {"component": "th", "text": "用户授权"},
+                            {"component": "th", "text": "设备数"},
+                        ]}]},
+                        {"component": "tbody", "content": rows},
+                    ],
+                })
+        except Exception as error:  # noqa: BLE001
+            comps.append({
+                "component": "VAlert",
+                "props": {"type": "warning", "variant": "tonal", "text": f"读取已绑定用户列表失败：{error}"},
+            })
         comps.extend(self.get_trust_page_components())
         return comps

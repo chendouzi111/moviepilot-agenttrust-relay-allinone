@@ -99,11 +99,35 @@ class TrustApiMixin:
             if self._wx_config_ready()
             else "微信推送未就绪：请确认 Gateway 已配置小程序 AppID / AppSecret / 订阅消息模板 ID，且插件已连接 Gateway。"
         )
-        return [
+        comps = [
             {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": f"当前授信用户：{names}"}},
             {"component": "VAlert", "props": {"type": "success", "variant": "tonal", "text": "管理员账号默认具备智能体权限，无需加入授信名单。"}},
             {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": push_text}},
         ]
+        if bindings:
+            rows = []
+            for uname, openid in bindings.items():
+                rows.append({
+                    "component": "tr",
+                    "content": [
+                        {"component": "td", "text": str(uname)},
+                        {"component": "td", "text": str(openid)},
+                        {"component": "td", "text": str(quotas.get(uname, 0))},
+                    ],
+                })
+            comps.append({
+                "component": "VTable",
+                "props": {"hover": True},
+                "content": [
+                    {"component": "thead", "content": [{"component": "tr", "content": [
+                        {"component": "th", "text": "微信推送已绑定用户"},
+                        {"component": "th", "text": "openid"},
+                        {"component": "th", "text": "剩余推送次数"},
+                    ]}]},
+                    {"component": "tbody", "content": rows},
+                ],
+            })
+        return comps
 
 
     # 是否启用

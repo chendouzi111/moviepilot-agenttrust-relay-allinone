@@ -3,7 +3,7 @@
     "name": "微信互联中转（全能版）",
     "description": "全能版：插件内置 Relay Gateway，自动配置阿里云 ESA/DDNS 回源并监测 IPv6，无需独立网关服务器",
     "labels": "工具,微信,中转",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "icon": "agenttrustrelay.png",
     "author": "chendouzi",
     "level": 1,
@@ -15,7 +15,8 @@
       "v1.1.0": "微信小程序 AppID / AppSecret / 订阅消息模板 ID 改为统一保存在 Gateway；插件移除这些配置项，通过带站点凭据的 Gateway 接口完成微信绑定与订阅消息推送",
       "v1.1.1": "修复 get_command 签名并自动清理升级后残留的旧版微信密钥配置",
       "v1.1.2": "生成绑定二维码前校验站点名称非空；站点名称由网关强制校验全局唯一",
-      "v2.0.0": "全能版：内嵌 Gateway 子进程与代理路由、自动 ESA/DDNS 同步"
+      "v2.0.0": "全能版：内嵌 Gateway 子进程与代理路由、自动 ESA/DDNS 同步",
+      "v2.1.0": "同步标准版：定时自动签到（日期时间转 cron）、已绑定用户列表、多用户绑定列表"
     }
   }
 }
