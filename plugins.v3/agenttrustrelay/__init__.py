@@ -5,10 +5,12 @@
 - 配对：插件生成一次性二维码（微信扫码），绑定 openid ↔ 站点设备
 """
 import base64
+import html
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -72,7 +74,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.2.4"
+    plugin_version = "2.3.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -104,6 +106,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _origin_domain = ""
     _origin_port = 3000
     _ipv6_file = "/config/relay-allinone-host-ipv6.txt"
+    _ssl_auto_enabled = True
+    _ssl_renew_days = 30
+    _cert_dir = "/config/relay-allinone/certs"
+    _cert_lock = threading.RLock()
+    _page_nonce = ""
     _wx_appid = ""
     _wx_secret = ""
     _wx_template_id = ""
@@ -127,6 +134,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._hub_gateway_id = ""
         self._hub_gateway_secret = ""
         self._hub_legacy_openid = False
+        self._ssl_auto_enabled = True
+        self._ssl_renew_days = 30
+        self._cert_dir = "/config/relay-allinone/certs"
+        self._page_nonce = ""
         if not config:
             self.init_trust_config({})
             return
@@ -168,6 +179,15 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except (TypeError, ValueError):
             self._origin_port = 3000
         self._ipv6_file = str(config.get("ipv6_file") or "/config/relay-allinone-host-ipv6.txt").strip()
+        ssl_auto = config.get("ssl_auto_enabled", True)
+        if isinstance(ssl_auto, str):
+            ssl_auto = ssl_auto.strip().lower() not in ("0", "false", "off", "no", "")
+        self._ssl_auto_enabled = bool(ssl_auto)
+        try:
+            self._ssl_renew_days = max(1, min(90, int(config.get("ssl_renew_days") or 30)))
+        except (TypeError, ValueError):
+            self._ssl_renew_days = 30
+        self._cert_dir = str(config.get("cert_dir") or "/config/relay-allinone/certs").strip() or "/config/relay-allinone/certs"
         self._load_wx_defaults()
         # 插件设置里的 wx_* 字段只表示覆盖值；为空时使用隐藏的部署默认小程序配置
         self._wx_appid = str(config.get("wx_appid") or "").strip() or self._wx_default_appid
@@ -472,9 +492,197 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             return ""
         return value
 
+    def _cert_domains(self) -> List[str]:
+        """返回需要申请免费证书的域名（回源访问域名 + DDNS 域名，去重）。"""
+        domains: List[str] = []
+        for value in (self._origin_domain or self._ddns_domain, self._ddns_domain):
+            domain = str(value or "").strip().lower().rstrip(".")
+            if domain and domain not in domains:
+                domains.append(domain)
+        return domains
+
+    def _save_certificate(self, result: Dict[str, Any], domains: List[str]) -> Dict[str, Any]:
+        """把证书 PEM 和元数据保存到本地磁盘与插件数据中；不保存私钥（ESA 不导出）。"""
+        pem = str(result.get("pem") or "").strip()
+        info = result.get("certificate") if isinstance(result.get("certificate"), dict) else {}
+        if not pem:
+            raise RuntimeError("阿里云 ESA 未返回证书内容")
+        cert_dir = str(self._cert_dir or "/config/relay-allinone/certs")
+        os.makedirs(cert_dir, mode=0o700, exist_ok=True)
+        cert_path = os.path.join(cert_dir, "cert.pem")
+        meta_path = os.path.join(cert_dir, "meta.json")
+        tmp_path = cert_path + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(pem)
+            if not pem.endswith("\n"):
+                f.write("\n")
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, cert_path)
+        now = time.time()
+        record = {
+            "ok": True,
+            "domains": list(domains),
+            "cert_id": str(info.get("Id") or ""),
+            "name": str(info.get("Name") or ""),
+            "status": str(info.get("Status") or "OK"),
+            "common_name": str(info.get("CommonName") or ""),
+            "san": str(info.get("SAN") or ""),
+            "issuer": str(info.get("Issuer") or ""),
+            "issuer_cn": str(info.get("IssuerCN") or ""),
+            "type": str(info.get("Type") or "free"),
+            "not_before": str(info.get("NotBefore") or ""),
+            "not_after": str(info.get("NotAfter") or ""),
+            "fingerprint": str(info.get("FingerprintSha256") or ""),
+            "days_left": result.get("days_left"),
+            "renew_days": int(result.get("renew_days") or self._ssl_renew_days or 30),
+            "action": str(result.get("action") or ""),
+            "saved_path": cert_path,
+            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "last_check": now,
+            "last_error": "",
+            "auto_renew": bool(self._ssl_auto_enabled),
+            "note": "ESA 免费证书私钥由阿里云托管，接口仅返回证书公钥内容，无法导出私钥",
+        }
+        if result.get("message"):
+            record["message"] = str(result.get("message"))
+        try:
+            with open(meta_path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(record, f, ensure_ascii=False, indent=2)
+            os.chmod(meta_path + ".tmp", 0o600)
+            os.replace(meta_path + ".tmp", meta_path)
+        except Exception:
+            pass
+        self.save_data("ssl_cert", record)
+        return record
+
+    def _auto_certificate_tick(self, esa, site_id: str, now: float) -> None:
+        """自动申请/续签免费 SSL 证书。"""
+        if not self._ssl_auto_enabled or not site_id:
+            return
+        domains = self._cert_domains()
+        if not domains:
+            return
+        with self._cert_lock:
+            record = self.get_data("ssl_cert") or {}
+            last_check = float(record.get("last_check") or 0)
+            days = record.get("days_left")
+            try:
+                days_num = int(days) if days is not None else None
+            except (TypeError, ValueError):
+                days_num = None
+            saved_path = str(record.get("saved_path") or "")
+            missing_file = not saved_path or not os.path.exists(saved_path)
+            if record.get("last_error") and now - last_check < 600:
+                return
+            due = (
+                not record.get("cert_id")
+                or missing_file
+                or days_num is None
+                or days_num <= int(self._ssl_renew_days)
+                or now - last_check >= 6 * 3600
+            )
+            if not due:
+                return
+            try:
+                result = esa.ensure_certificate(
+                    site_id,
+                    domains,
+                    renew_days=self._ssl_renew_days,
+                    force=False,
+                    auto_renew=True,
+                )
+                saved = self._save_certificate(result, domains)
+                logger.info(
+                    "微信互联网关版：免费 SSL 证书同步完成 action=%s days_left=%s not_after=%s domains=%s"
+                    % (saved.get("action"), saved.get("days_left"), saved.get("not_after"), ",".join(domains))
+                )
+            except Exception as error:  # noqa: BLE001
+                failed = dict(record)
+                failed.update({
+                    "last_check": now,
+                    "last_error": str(error)[:300],
+                    "auto_renew": True,
+                })
+                try:
+                    self.save_data("ssl_cert", failed)
+                except Exception:
+                    pass
+                logger.warning(f"微信互联网关版：免费 SSL 证书自动申请/续签失败：{error}")
+
+    def renew_certificate(self, force: bool = True) -> Dict[str, Any]:
+        """手动续签证书；返回统一结果字典。"""
+        if not (self._aliyun_ak and self._aliyun_sk):
+            return {"success": False, "message": "未配置阿里云 AccessKey ID / Secret"}
+        domains = self._cert_domains()
+        if not domains:
+            return {"success": False, "message": "请先填写 DDNS 域名或回源域名"}
+        try:
+            from .esa_sync import AliyunESA
+
+            esa = AliyunESA(self._aliyun_ak, self._aliyun_sk)
+            site = esa.find_site(self._ddns_domain or self._origin_domain)
+            site_id = str(site.get("SiteId") or "")
+            if not site_id:
+                raise RuntimeError("未找到对应的阿里云 ESA 站点")
+            with self._cert_lock:
+                result = esa.ensure_certificate(
+                    site_id,
+                    domains,
+                    renew_days=self._ssl_renew_days,
+                    force=force,
+                    auto_renew=True,
+                )
+                record = self._save_certificate(result, domains)
+            action = str(result.get("action") or "")
+            if action == "renewed":
+                message = "证书已续签并保存到本地"
+            elif action == "applied":
+                message = "免费证书申请成功并保存到本地"
+            elif action == "existing":
+                message = result.get("message") or "当前证书仍有效，已同步到本地"
+            elif action == "unchanged":
+                message = "证书仍有效，无需续签"
+            else:
+                message = "证书状态已刷新"
+            return {"success": True, "message": message, "data": record}
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"微信互联网关版：手动续签证书失败：{error}")
+            old = self.get_data("ssl_cert") or {}
+            if isinstance(old, dict):
+                old.update({"last_check": time.time(), "last_error": str(error)[:300]})
+                try:
+                    self.save_data("ssl_cert", old)
+                except Exception:
+                    pass
+            return {"success": False, "message": str(error)}
+
+    def _cleanup_if_uninstalled(self) -> None:
+        """MP 卸载普通插件时会保留插件数据；延迟确认已从已安装列表移除后清除证书。"""
+        time.sleep(4.0)
+        try:
+            from app.application.configuration import get_configured_system_config
+            from app.schemas.types import SystemConfigKey
+
+            installed = get_configured_system_config().get(SystemConfigKey.UserInstalledPlugins) or []
+            if self.__class__.__name__ in installed:
+                return
+            cert_dir = str(self._cert_dir or "/config/relay-allinone/certs")
+            if os.path.isdir(cert_dir):
+                shutil.rmtree(cert_dir, ignore_errors=True)
+            try:
+                self.save_data("ssl_cert", {})
+            except Exception:
+                pass
+            logger.info("微信互联网关版：检测到插件已卸载，已清除本地 SSL 证书与证书数据")
+        except Exception as error:  # noqa: BLE001
+            logger.error(f"微信互联网关版：卸载清理证书检查失败：{error}")
+
     def esa_sync_tick(self) -> None:
-        """定时读取宿主 IPv6 文件，自动更新阿里云 ESA 记录和回源规则。"""
-        if not (self._enabled and self._aliyun_ak and self._aliyun_sk and self._ddns_domain):
+        """定时读取宿主 IPv6 文件，自动更新 ESA 记录/回源规则，并申请或续签免费证书。"""
+        if not (self._enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain)):
             return
         state = self.get_data("esa_state") or {}
         now = time.time()
@@ -485,16 +693,24 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             if state.get("error") != "等待宿主 IPv6 文件":
                 self.save_data("esa_state", {"error": "等待宿主 IPv6 文件", "last_attempt": now})
             return
-        if state.get("ipv6") == ipv6 and state.get("ok") and now - float(state.get("last_ok") or 0) < 3600:
-            return
         try:
             from .esa_sync import AliyunESA
 
             esa = AliyunESA(self._aliyun_ak, self._aliyun_sk)
-            result = esa.sync(ipv6, self._ddns_domain, self._origin_domain or self._ddns_domain, self._origin_port)
-            result.update({"ok": True, "last_ok": now, "last_attempt": now, "error": ""})
-            self.save_data("esa_state", result)
-            logger.info(f"微信互联网关版：ESA 同步完成 {result}")
+            site_id = str(state.get("site_id") or "")
+            need_sync = not (
+                state.get("ipv6") == ipv6
+                and state.get("ok")
+                and now - float(state.get("last_ok") or 0) < 3600
+            )
+            if need_sync:
+                result = esa.sync(ipv6, self._ddns_domain, self._origin_domain or self._ddns_domain, self._origin_port)
+                result.update({"ok": True, "last_ok": now, "last_attempt": now, "error": ""})
+                self.save_data("esa_state", result)
+                site_id = str(result.get("site_id") or site_id)
+                logger.info(f"微信互联网关版：ESA 同步完成 {result}")
+            if self._ssl_auto_enabled and site_id:
+                self._auto_certificate_tick(esa, site_id, now)
         except Exception as error:  # noqa: BLE001
             self.save_data("esa_state", {"ok": False, "ipv6": ipv6, "last_attempt": now, "error": str(error)})
             logger.warning(f"微信互联网关版：ESA 同步失败：{error}")
@@ -546,6 +762,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             except Exception:
                 pass
         self._stop_embedded_gateway()
+        try:
+            threading.Thread(target=self._cleanup_if_uninstalled, daemon=True).start()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ gateway HTTP helpers
     def _http_base(self) -> str:
@@ -649,6 +869,17 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             self._core.devices = dict(devs)
         return {"success": True, "message": "已解绑设备"}
 
+    async def api_cert_renew(self, request: Request) -> Dict[str, Any]:
+        """手动续签免费 SSL 证书（插件页按钮携带页面 nonce 调用）。"""
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        nonce = str((payload or {}).get("nonce") or "")
+        if not self._page_nonce or not nonce or not secrets.compare_digest(nonce, self._page_nonce):
+            return {"success": False, "message": "页面已刷新或授权已失效，请重新打开插件页后再试"}
+        return self.renew_certificate(force=True)
+
     def get_api(self) -> List[Dict[str, Any]]:
         return [
             {
@@ -671,6 +902,13 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "methods": ["POST"],
                 "auth": "bear",
                 "summary": "解绑设备（仅管理员）",
+            },
+            {
+                "path": "/cert/renew",
+                "endpoint": self.api_cert_renew,
+                "methods": ["POST"],
+                "allow_anonymous": True,
+                "summary": "手动续签免费 SSL 证书（插件页按钮）",
             },
             {
                 "path": "/trusted",
@@ -855,6 +1093,20 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                             field("origin_domain", "回源/小程序访问域名", "mp.example.com"),
                             field("origin_port", "回源端口", "3000", hint="MoviePilot 对外端口，默认 3000"),
                             field("ipv6_file", "宿主 IPv6 文件", "/config/relay-allinone-host-ipv6.txt"),
+                            field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）"),
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 6},
+                                "content": [{
+                                    "component": "VSwitch",
+                                    "props": {
+                                        "model": "ssl_auto_enabled",
+                                        "label": "自动申请 / 自动续签免费 SSL 证书",
+                                        "hint": "配置阿里云密钥、DDNS 域名、回源域名后，自动创建 ESA 解析/回源并申请 Let's Encrypt 免费证书",
+                                        "persistent-hint": True,
+                                    },
+                                }],
+                            },
                             field("wx_appid", "小程序 AppID", "默认小程序 AppID"),
                             field("wx_appsecret", "小程序 AppSecret", "默认小程序 AppSecret", "password"),
                             field("wx_template_id", "订阅消息模板 ID", "订阅消息模板 ID"),
@@ -904,7 +1156,15 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                                 }],
                             },
                         ],
-                    }
+                    },
+                    {
+                        "component": "VAlert",
+                        "props": {
+                            "type": "info",
+                            "variant": "tonal",
+                            "text": "ESA 自动配置：保存阿里云 AccessKey ID/Secret、DDNS 域名和回源域名后，插件会自动维护 AAAA 解析与回源规则，并自动申请免费 SSL 证书。证书公钥保存到本地 /config/relay-allinone/certs，私钥由阿里云 ESA 托管；插件卸载时会自动删除本地证书。",
+                        },
+                    },
                 ],
             }
         ] + self.get_trust_form_fields()
@@ -917,6 +1177,8 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "origin_domain": "",
             "origin_port": 3000,
             "ipv6_file": "/config/relay-allinone-host-ipv6.txt",
+            "ssl_auto_enabled": True,
+            "ssl_renew_days": 30,
             "wx_appid": "",
             "wx_appsecret": "",
             "wx_template_id": "",
@@ -932,6 +1194,92 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "trusted_users": [],
         }
         return form, defaults
+
+    def _cert_page_component(self) -> Dict[str, Any]:
+        """生成插件页的免费 SSL 证书状态卡片与手动续签按钮。"""
+        record = self.get_data("ssl_cert") or {}
+        if not isinstance(record, dict):
+            record = {}
+        configured = bool(self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain))
+        self._page_nonce = secrets.token_urlsafe(16)
+        nonce_json = json.dumps(self._page_nonce)
+        days = record.get("days_left")
+        try:
+            days_num = int(days) if days is not None else None
+        except (TypeError, ValueError):
+            days_num = None
+        last_error = str(record.get("last_error") or "")
+        if not configured:
+            badge, badge_color = "未配置", "#6b7280"
+            summary = "填写阿里云 AccessKey、DDNS 域名和回源域名后，将自动申请免费 SSL 证书。"
+        elif record.get("cert_id"):
+            if days_num is not None and days_num <= 0:
+                badge, badge_color = "已过期", "#dc2626"
+                summary = "证书已过期，请点击右侧按钮手动续签。"
+            elif days_num is not None and days_num <= int(self._ssl_renew_days):
+                badge, badge_color = "即将到期", "#d97706"
+                summary = f"证书将在 {days_num} 天后到期，建议现在续签。"
+            else:
+                badge, badge_color = "证书有效", "#059669"
+                summary = "免费证书已签发并保存到本地，到期前会自动续签。"
+        elif last_error:
+            badge, badge_color = "申请失败", "#dc2626"
+            summary = "自动申请证书失败：" + last_error
+        else:
+            badge, badge_color = "等待申请", "#d97706"
+            summary = "已配置域名，等待后台自动申请免费证书。"
+        domains = ", ".join(record.get("domains") or self._cert_domains()) or "-"
+        rows = [
+            ("证书域名", domains),
+            ("有效期至", record.get("not_after") or "-"),
+            ("剩余天数", (f"{days_num} 天" if days_num is not None else "-")),
+            ("签发机构", record.get("issuer_cn") or record.get("issuer") or "-"),
+            ("本地证书", record.get("saved_path") or "尚未保存"),
+            ("自动续签", f"开启（提前 {self._ssl_renew_days} 天）" if self._ssl_auto_enabled else "关闭"),
+        ]
+        rows_html = "".join(
+            f'<div style="display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed rgba(120,100,180,.16);font-size:12px;">'
+            f'<div style="width:72px;color:#6b7280;flex-shrink:0;">{html.escape(k)}</div>'
+            f'<div style="color:#1f2937;word-break:break-all;">{html.escape(str(v))}</div></div>'
+            for k, v in rows
+        )
+        error_html = ""
+        if last_error and record.get("cert_id"):
+            error_html = f'<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:12px;">最近一次续签/申请错误：{html.escape(last_error)}</div>'
+        button_html = ""
+        if configured:
+            js = (
+                "(function(btn){var out=document.getElementById('agenttrust-cert-msg');"
+                "if(btn.disabled)return false;btn.disabled=true;var old=btn.innerText;btn.innerText='正在申请/续签，请稍候…';"
+                "if(out){out.innerText='正在请求阿里云 ESA，最长可能需要约 1 分钟，请不要关闭页面…';out.style.color='#6b7280';}"
+                "fetch('/api/v1/plugin/AgentTrustRelay/cert/renew',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({nonce:" + nonce_json + "})})"
+                ".then(function(r){return r.json();}).then(function(d){"
+                "btn.disabled=false;btn.innerText=old;"
+                "if(out){out.innerText=(d&&d.success?'✅ ':'❌ ')+((d&&d.message)||'操作完成');out.style.color=(d&&d.success)?'#059669':'#dc2626';}"
+                "}).catch(function(e){btn.disabled=false;btn.innerText=old;if(out){out.innerText='请求失败：'+e;out.style.color='#dc2626';}});"
+                "return false;})(this)"
+            )
+            button_html = (
+                f'<button type="button" onclick="{html.escape(js, quote=True)}" '
+                'style="margin-top:12px;width:100%;padding:10px 14px;border:0;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#4f46e5);color:#fff;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(79,70,229,.25);">'
+                '🔄 立即续签证书</button>'
+                '<div id="agenttrust-cert-msg" style="margin-top:8px;font-size:12px;color:#6b7280;min-height:18px;"></div>'
+            )
+        else:
+            button_html = '<div style="margin-top:10px;font-size:12px;color:#6b7280;">配置完成后，此按钮可用于手动续签。</div>'
+        note = "说明：ESA 免费证书私钥由阿里云托管，接口只返回证书公钥内容，因此本地保存的是 cert.pem（公钥）和 meta.json，不包含私钥。"
+        card = (
+            '<div style="margin:10px 0 6px;border:1px solid #e3d9ff;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 4px 16px rgba(90,70,170,.08);">'
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;background:linear-gradient(135deg,#f5f0ff,#eef6ff);">'
+            '<div><div style="font-size:15px;font-weight:800;color:#312e81;">🔐 免费 SSL 证书</div>'
+            f'<div style="margin-top:2px;font-size:11px;color:#6b7280;">{html.escape(summary)}</div></div>'
+            f'<div style="flex-shrink:0;padding:5px 11px;border-radius:999px;background:{badge_color}18;color:{badge_color};font-size:12px;font-weight:700;">{html.escape(badge)}</div>'
+            '</div>'
+            f'<div style="padding:10px 16px 12px;">{rows_html}{error_html}{button_html}'
+            f'<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#f8fafc;color:#64748b;font-size:11px;line-height:1.6;">{html.escape(note)}</div>'
+            '</div></div>'
+        )
+        return {"component": "div", "html": card}
 
     def get_page(self) -> Optional[List[dict]]:
         if not self._enabled:
@@ -952,6 +1300,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 },
             }
         ]
+        comps.append(self._cert_page_component())
         if not status["connected"]:
             comps.append(
                 {

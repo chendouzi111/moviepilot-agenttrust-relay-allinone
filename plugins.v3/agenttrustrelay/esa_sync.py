@@ -7,6 +7,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 
 
 class AliyunESAError(Exception):
@@ -151,3 +152,169 @@ class AliyunESA:
             result["origin_record"] = self.ensure_record(site_id, origin_domain, ipv6)
         result["origin_rule"] = self.ensure_origin(site_id, origin_domain, ddns_domain, origin_port)
         return result
+
+    # ---- 免费 SSL 证书 -------------------------------------------------
+    @staticmethod
+    def parse_cert_time(value) -> float:
+        try:
+            return datetime.strptime(str(value or "").strip(), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        except Exception:
+            return 0.0
+
+    @staticmethod
+    def _domain_covered(domain: str, names) -> bool:
+        domain = str(domain or "").strip().lower().rstrip(".")
+        for raw in names:
+            name = str(raw or "").strip().lower().rstrip(".")
+            if not name:
+                continue
+            if name == domain:
+                return True
+            if name.startswith("*.") and domain.endswith(name[1:]) and domain.count(".") >= name.count("."):
+                return True
+        return False
+
+    def _cert_names(self, cert: dict) -> list:
+        text = str(cert.get("SAN") or cert.get("CommonName") or "")
+        return [part.strip() for part in text.split(",") if part.strip()]
+
+    def _cert_covers(self, cert: dict, domains: list) -> bool:
+        names = self._cert_names(cert)
+        return bool(names) and all(self._domain_covered(d, names) for d in domains)
+
+    def list_certificates(self, site_id: str) -> list:
+        result = self.rpc(
+            "ListCertificates",
+            {"SiteId": site_id, "PageNumber": 1, "PageSize": 100},
+            method="GET",
+        )
+        return result.get("Result") or []
+
+    def get_certificate(self, site_id: str, cert_id: str) -> tuple:
+        result = self.rpc("GetCertificate", {"SiteId": site_id, "Id": cert_id}, method="GET")
+        return str(result.get("Certificate") or ""), (result.get("Result") or {})
+
+    def apply_certificate(self, site_id: str, domains: list) -> list:
+        result = self.rpc(
+            "ApplyCertificate",
+            {
+                "SiteId": site_id,
+                "Domains": ",".join(domains),
+                "Type": "lets_encrypt",
+                "Algorithm": "ECDSA",
+            },
+            method="POST",
+        )
+        return result.get("Result") or []
+
+    def _pick_cert(self, certs: list, domains: list, now: float):
+        """返回 (有效证书, 申请中证书)，均按到期时间选最新。"""
+        valid = []
+        applying = []
+        for cert in certs:
+            if not self._cert_covers(cert, domains):
+                continue
+            status = str(cert.get("Status") or "")
+            not_after = self.parse_cert_time(cert.get("NotAfter"))
+            if status in ("OK", "Expiring") and not_after > now:
+                valid.append((not_after, cert))
+            elif status == "Applying":
+                applying.append((self.parse_cert_time(cert.get("CreateTime")), cert))
+        valid.sort(key=lambda item: item[0], reverse=True)
+        applying.sort(key=lambda item: item[0], reverse=True)
+        return (valid[0][1] if valid else None), (applying[0][1] if applying else None)
+
+    def wait_certificate(self, site_id: str, cert_id: str, timeout: int = 90, interval: int = 3) -> tuple:
+        import time as _time
+
+        deadline = _time.time() + max(10, int(timeout))
+        last = None
+        while _time.time() < deadline:
+            pem, info = self.get_certificate(site_id, cert_id)
+            last = info
+            status = str(info.get("Status") or "")
+            if status in ("OK", "Expiring", "Issued"):
+                return pem, info
+            if status in ("ApplyFailed", "Canceled", "Expired"):
+                message = info.get("ApplyMessage") or ("证书申请失败：%s" % status)
+                raise AliyunESAError(str(message))
+            _time.sleep(max(1, int(interval)))
+        status = (last or {}).get("Status") or "Applying"
+        message = (last or {}).get("ApplyMessage") or ""
+        raise AliyunESAError(f"证书仍在申请中（{status}）{('：' + str(message)) if message else ''}，请稍后重试")
+
+    def ensure_certificate(self, site_id: str, domains: list, renew_days: int = 30, force: bool = False, auto_renew: bool = True) -> dict:
+        """确保域名有可用的免费证书，并返回证书 PEM 与元数据。
+
+        - 有有效且不在续签窗口内的证书：直接返回，不重复申请
+        - 到期/即将到期（<= renew_days）或 force=True：调用 ApplyCertificate 申请新证书
+        - 已有 Applying：等待该申请完成，不重复提交
+        """
+        clean = []
+        for d in domains or []:
+            d = str(d or "").strip().lower().rstrip(".")
+            if d and d not in clean:
+                clean.append(d)
+        if not clean:
+            raise AliyunESAError("未配置证书域名")
+        now = __import__("time").time()
+        certs = self.list_certificates(site_id)
+        valid, applying = self._pick_cert(certs, clean, now)
+        days_left = None
+        if valid:
+            not_after = self.parse_cert_time(valid.get("NotAfter"))
+            days_left = max(0, int((not_after - now) // 86400)) if not_after else None
+            if not force and (not auto_renew or days_left is None or days_left > int(renew_days)):
+                pem, info = self.get_certificate(site_id, str(valid.get("Id") or ""))
+                return {
+                    "action": "unchanged",
+                    "certificate": info or valid,
+                    "pem": pem,
+                    "days_left": days_left,
+                    "renew_days": int(renew_days),
+                }
+        cert_id = str(applying.get("Id") or "") if applying else ""
+        new_applied = False
+        if not cert_id:
+            try:
+                applied = self.apply_certificate(site_id, clean)
+            except AliyunESAError as error:
+                text = str(error)
+                # 已有同域名申请（含 ESA 自动续签）时，改为等待已有申请
+                if any(word in text.lower() for word in ("already", "已提交", "重复", "submitted", "applying")):
+                    certs = self.list_certificates(site_id)
+                    valid2, applying2 = self._pick_cert(certs, clean, now)
+                    if applying2:
+                        cert_id = str(applying2.get("Id") or "")
+                    elif valid2:
+                        pem, info = self.get_certificate(site_id, str(valid2.get("Id") or ""))
+                        days = max(0, int((self.parse_cert_time(info.get("NotAfter")) - now) // 86400)) if info.get("NotAfter") else None
+                        return {"action": "existing", "certificate": info or valid2, "pem": pem, "days_left": days, "renew_days": int(renew_days), "message": text}
+                if not cert_id:
+                    raise
+            else:
+                new_applied = True
+                for item in applied:
+                    if str(item.get("Domain") or "").strip().lower().rstrip(".") in clean:
+                        cert_id = str(item.get("Id") or "")
+                        break
+                if not cert_id and applied:
+                    cert_id = str(applied[0].get("Id") or "")
+        if not cert_id:
+            # 某些情况下 ApplyCertificate 不返回 Id，重新查询证书列表
+            certs = self.list_certificates(site_id)
+            valid2, applying2 = self._pick_cert(certs, clean, now)
+            target = applying2 or valid2
+            cert_id = str((target or {}).get("Id") or "")
+        if not cert_id:
+            raise AliyunESAError("申请免费证书成功但未找到证书 ID")
+        pem, info = self.wait_certificate(site_id, cert_id)
+        not_after = self.parse_cert_time(info.get("NotAfter"))
+        days = max(0, int((not_after - now) // 86400)) if not_after else None
+        return {
+            "action": "renewed" if (force or (days_left is not None and days_left <= int(renew_days))) else ("applied" if new_applied else "existing"),
+            "certificate": info,
+            "pem": pem,
+            "days_left": days,
+            "renew_days": int(renew_days),
+        }
