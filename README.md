@@ -9,6 +9,18 @@
 
 ## 安装
 
+### 从插件市场安装
+
+本仓库符合 MoviePilot 插件仓库规范（`package.v3.json` + `plugins.v3/agenttrustrelay/` + `release: true`）。在 MoviePilot「插件市场」添加仓库地址：
+
+```
+https://github.com/chendouzi111/moviepilot-agenttrust-relay-allinone
+```
+
+搜索 `微信互联中转（全能版）` 安装 `AgentTrustRelay`。注意：全能版插件 ID 与官方/其它市场的 `AgentTrustRelay` 重名，请勿同时配置多个包含该 ID 的市场；如已安装旧版，需先卸载再切换来源。
+
+### 手动安装
+
 1. 安装插件、部署共享小程序；在插件配置页填写站点名称、阿里云 AccessKey、DDNS 域名、回源域名、小程序 AppID/Secret/模板 ID、回源端口（默认 3000）。
 2. 在宿主机部署 IPv6 上报脚本（cron 每分钟）：
 
