@@ -1,0 +1,25 @@
+# 更新日志
+
+## 2026-12-24
+
+- 插件升级到 1.1.0：移除 `wechat_appid` / `wechat_appsecret` / `wechat_template_id` / `wechat_state` 配置项；微信绑定与订阅消息推送统一通过 Gateway 接口完成。
+- Gateway 新增 `/api/relay/wx/config`、`/api/relay/wx/bind`、`/api/relay/wx/subscribe/send`（站点凭据鉴权）；新增 `RELAY_WX_TEMPLATE_ID`、`RELAY_WX_STATE` 环境变量。
+
+## 未发布
+
+- 新增 `POST /api/relay/site/unbind`：小程序可解绑自己的 NAS，网关删除 membership/device 并通知 Connector 移除设备公钥。
+- 插件连接器支持处理 `unpair_device` 消息。
+
+## AgentTrustRelay v1.0.0 (2026-12-23)
+
+- 共享版（方案 C）「微信互联中转」插件 1.0.0：集成原 AgentTrust 全部能力（授信名单/校验、通知聚合、微信订阅消息推送、站点状态/签到/刷新/保号查询、插件管理、系统状态、GitHub 网络检测）。
+- 保号查询内置 PT 站点保号状态规则（`deps/ptdepiler_rules/`，258 个站点规则），不依赖 PTDepilerMp。
+- 站点签到自给执行：优先复用已加载的 `PTSiteSignIn` 实例，否则本地构造实例执行。
+- 绑定二维码每次随机生成 `confirm_code`（本次安全码），120 秒有效。
+- 微信订阅消息推送：下载开始事件缺少主演/评分时，按片名+年份搜索媒体详情补齐。
+- 新增 Relay Gateway 源码（FastAPI + SQLite 盲中转）与 Nginx 反代示例。
+- 共享版小程序请求路径统一为 `/api/v1/plugin/AgentTrustRelay/*`。
+
+## AgentTrustRelay v0.1.0
+
+- 初始版本：端到端加密（NaCl box）WSS 连接器、微信扫码配对、本地 API/SSE 转发。
