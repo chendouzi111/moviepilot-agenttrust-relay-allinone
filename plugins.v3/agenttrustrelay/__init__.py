@@ -74,7 +74,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.3.0"
+    plugin_version = "2.3.1"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -673,9 +673,12 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             if os.path.isdir(cert_dir):
                 shutil.rmtree(cert_dir, ignore_errors=True)
             try:
-                self.save_data("ssl_cert", {})
+                self.del_data("ssl_cert")
             except Exception:
-                pass
+                try:
+                    self.save_data("ssl_cert", {})
+                except Exception:
+                    pass
             logger.info("微信互联网关版：检测到插件已卸载，已清除本地 SSL 证书与证书数据")
         except Exception as error:  # noqa: BLE001
             logger.error(f"微信互联网关版：卸载清理证书检查失败：{error}")
