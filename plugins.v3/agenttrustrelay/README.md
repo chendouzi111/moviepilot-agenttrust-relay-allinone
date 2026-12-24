@@ -1,24 +1,11 @@
-# 微信互联网关版
+# 微信互联网关版（AgentTrustRelay）
 
-MoviePilot v3 插件：插件内置 Relay Gateway（回环端口 18778），通过动态路由 `/api/v1/plugin/AgentTrustRelay/api/relay/*` 对外提供中转接口，并支持阿里云 ESA/DDNS 自动回源与 IPv6 监测。
+MoviePilot v3 插件：内置 Relay Gateway（可开关）+ 可选阿里云 ESA 自动配置/免费 SSL（开关默认关闭，关闭时不显示不运行）+ 授信/通知/微信推送/站点/插件/系统等全部小程序能力。
 
-## 配置项
+## 配置要点
 
-- 启用插件
-- 站点名称（全局唯一）
-- 阿里云 AccessKey、DDNS 域名、回源域名、回源端口
-- 免费 SSL 证书：自动申请/续签（Let's Encrypt）、证书提前续签天数、插件页手动续签按钮
-- 授信用户
-- 定时自动签到（可选）
-- Hub 模式（可选）
+- `gateway_enabled`（默认开）：开启时自动使用本插件内置网关服务地址；关闭时可自由填写外部网关地址（与微信互联基础版一致），Hub/内置小程序配置区域隐藏且不生效。
+- `esa_enabled`（默认关）：关闭时不显示任何 ESA 字段/证书卡片，不注册 ESA 同步服务；开启后显示阿里云 AccessKey、DDNS/回源域名、IPv6 文件、证书续签等配置。
+- Hub 配置仅在内嵌网关开启时显示并生效；已移除旧 openid 数据迁移功能。
 
-## 自动 CNAME（CNAME 接入站点）
-
-若 ESA 站点为 CNAME 接入（如 `*.a1.initjj.com`），插件在同步 ESA 记录的同时会自动在阿里云 DNS 中创建/更新 `ddns_domain` 与 `origin_domain` 的 CNAME 记录，无需手动到云解析控制台添加。
-
-## 免费 SSL 证书
-
-配置阿里云 AccessKey、DDNS 域名和回源域名后，插件在同步 ESA 解析/回源规则的同时会自动申请 Let's Encrypt 免费证书，并保存到本地 `/config/relay-allinone/certs/cert.pem`（公钥）与 `meta.json`。证书到期前按「证书提前续签天数」自动续签；插件页可查看状态并手动续签。ESA 免费证书私钥由阿里云托管，接口不返回私钥。插件卸载时会自动清理本地证书文件与证书数据。
-
-详细的部署说明见仓库根目录 `README.md` 与 `docs/deploy.md`。
-
+详细安装/使用/接口/架构/版本文档见仓库根目录 `README.md` 与 `docs/`。

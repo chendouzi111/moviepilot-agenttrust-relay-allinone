@@ -1,14 +1,15 @@
 {
   "AgentTrustRelay": {
     "name": "微信互联网关版",
-    "description": "网关版：插件内置 Relay Gateway，自动配置阿里云 ESA/DDNS 回源并监测 IPv6，无需独立网关服务器",
+    "description": "网关版：插件内置 Relay Gateway（可开关）、阿里云 ESA/DDNS 自动配置与免费 SSL（可开关，默认关闭）；同时提供授信/通知/微信推送/站点/插件/系统管理等全部小程序能力。",
     "labels": "工具,微信,中转",
-    "version": "2.3.2",
+    "version": "2.4.0",
     "icon": "agenttrustrelay.png",
     "author": "chendouzi",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v2.4.0": "移除 Hub 旧 openid 迁移功能；新增 ESA 自动配置开关（默认关闭，关闭时隐藏全部 ESA 内容）；新增内嵌网关服务开关（开启自动使用本插件服务地址，关闭可自由填写外部网关地址，与标准版一致；Hub 随网关开关）",
       "v2.3.2": "ESA CNAME 接入站点自动维护阿里云 DNS CNAME 记录（DDNS/回源域名），无需手动添加",
       "v2.3.1": "卸载时彻底删除本地证书文件与证书数据行（含清空旧数据）",
       "v2.3.0": "自动申请/续签阿里云 ESA 免费 SSL 证书并保存证书公钥到本地；插件页新增证书状态卡片与手动续签按钮；证书到期前按设定天数自动续签；卸载插件时自动删除本地证书",

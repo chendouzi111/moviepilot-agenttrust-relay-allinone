@@ -47,6 +47,11 @@ try:
 except Exception:  # pragma: no cover
     from trust_api import TrustApiMixin
 
+try:
+    from .gateway_detect import detect_gateway_settings
+except Exception:  # pragma: no cover
+    from gateway_detect import detect_gateway_settings
+
 
 def cron_from_schedule(date_text: str, time_text: str) -> Tuple[str, str]:
     """把用户选择的日期/时间转换为 cron 表达式。返回 (cron, 错误信息)。"""
@@ -74,7 +79,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.3.2"
+    plugin_version = "2.4.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -83,7 +88,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     auth_level = 1
 
     _enabled = False
+    _gateway_enabled = True
+    _gateway_input = ""
     _gateway_url = ""
+    _gateway_api_base = ""
+    _gateway_ws_url = ""
+    _gateway_mode = ""
+    _gateway_detected = False
+    _esa_enabled = False
     _site_name = ""
     _core: Optional[RelayConnectorCore] = None
     _identity: Dict[str, str] = {}
@@ -97,7 +109,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _hub_url = ""
     _hub_gateway_id = ""
     _hub_gateway_secret = ""
-    _hub_legacy_openid = False
     _gw_proc: Optional[subprocess.Popen] = None
     _gw_port = 18778
     _aliyun_ak = ""
@@ -123,7 +134,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     def init_plugin(self, config: Optional[dict] = None):
         self.stop_service()
         self._enabled = False
+        self._gateway_enabled = True
+        self._gateway_input = ""
         self._gateway_url = ""
+        self._gateway_api_base = ""
+        self._gateway_ws_url = ""
+        self._gateway_mode = ""
+        self._gateway_detected = False
+        self._esa_enabled = False
         self._site_name = ""
         self._auto_signin_enabled = False
         self._auto_signin_date = ""
@@ -133,7 +151,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._hub_url = ""
         self._hub_gateway_id = ""
         self._hub_gateway_secret = ""
-        self._hub_legacy_openid = False
         self._ssl_auto_enabled = True
         self._ssl_renew_days = 30
         self._cert_dir = "/config/relay-allinone/certs"
@@ -142,7 +159,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             self.init_trust_config({})
             return
         legacy_wx_keys = [
-            key for key in ("wechat_appid", "wechat_appsecret", "wechat_template_id", "wechat_state")
+            key for key in ("wechat_appid", "wechat_appsecret", "wechat_template_id", "wechat_state", "hub_legacy_openid")
             if key in config
         ]
         if legacy_wx_keys:
@@ -154,6 +171,15 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 logger.warning(f"微信互联网关版：清理旧版微信配置失败：{error}")
             config = clean_config
         enabled = bool(config.get("enabled"))
+        gateway_enabled = config.get("gateway_enabled", True)
+        if isinstance(gateway_enabled, str):
+            gateway_enabled = gateway_enabled.strip().lower() not in ("0", "false", "off", "no", "")
+        self._gateway_enabled = bool(gateway_enabled)
+        esa_enabled = config.get("esa_enabled", False)
+        if isinstance(esa_enabled, str):
+            esa_enabled = esa_enabled.strip().lower() not in ("0", "false", "off", "no", "")
+        self._esa_enabled = bool(esa_enabled)
+        self._gateway_input = str(config.get("gateway_url") or "").strip()
         self._site_name = str(config.get("site_name") or "").strip()[:64]
         self._auto_signin_enabled = bool(config.get("auto_signin_enabled"))
         self._auto_signin_date = str(config.get("auto_signin_date") or "").strip()
@@ -165,11 +191,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 logger.warning(f"微信互联网关版：自动签到时间配置无效：{err}")
             else:
                 self._auto_signin_cron = cron
-        self._hub_enabled = bool(config.get("hub_enabled"))
+        self._hub_enabled = bool(config.get("hub_enabled")) and self._gateway_enabled
         self._hub_url = str(config.get("hub_url") or "https://relay.example.com/hub").strip().rstrip("/")
         self._hub_gateway_id = str(config.get("hub_gateway_id") or "").strip()
         self._hub_gateway_secret = str(config.get("hub_gateway_secret") or "").strip()
-        self._hub_legacy_openid = bool(config.get("hub_legacy_openid"))
         self._aliyun_ak = str(config.get("aliyun_access_key_id") or "").strip()
         self._aliyun_sk = str(config.get("aliyun_access_key_secret") or "").strip()
         self._ddns_domain = str(config.get("ddns_domain") or "").strip().lower()
@@ -196,12 +221,31 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._public_base_url = str(config.get("public_base_url") or "").strip().rstrip("/")
         self.init_trust_config(config)
         self._prepare_identity()
-        # 全部配置与身份就绪后再置为启用，避免配置保存/热重载期间旧守护线程用空地址启动连接器
-        self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        # 内嵌网关开启时自动使用本插件服务地址；关闭时与标准版一致，自由填写并自动识别网关
+        if self._gateway_enabled:
+            builtin_ws = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+            if str(config.get("gateway_url") or "") != builtin_ws or "gateway_enabled" not in config:
+                normalized = dict(config)
+                normalized["gateway_enabled"] = True
+                normalized["gateway_url"] = builtin_ws
+                try:
+                    self.update_config(normalized)
+                except Exception as error:  # noqa: BLE001
+                    logger.warning(f"微信互联网关版：回写内嵌网关服务地址失败：{error}")
+            self._gateway_url = builtin_ws
+            self._gateway_api_base = ""
+            self._gateway_ws_url = self._gateway_url
+            self._gateway_mode = "embedded"
+            self._gateway_detected = True
+        else:
+            self._gateway_url = self._gateway_input
+            self._resolve_gateway()
         self._enabled = enabled
         if self._enabled:
-            self._start_embedded_gateway()
-            self._start_core()
+            if self._gateway_enabled:
+                self._start_embedded_gateway()
+            if self._gateway_ready():
+                self._start_core()
 
     def get_state(self) -> bool:
         return self._enabled
@@ -251,19 +295,58 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except Exception as error:  # noqa: BLE001
             logger.error(f"微信互联网关版：保存设备列表失败：{error}")
 
+    def _resolve_gateway(self) -> None:
+        """网关服务关闭时：与标准版一致，支持只填域名并自动识别独立网关或插件版网关。"""
+        self._gateway_api_base = ""
+        self._gateway_ws_url = ""
+        self._gateway_mode = ""
+        self._gateway_detected = False
+        if not self._gateway_url:
+            return
+        try:
+            info = detect_gateway_settings(self._gateway_url)
+            self._gateway_mode = str(info.get("mode") or "standalone")
+            self._gateway_detected = bool(info.get("detected"))
+            self._gateway_api_base = str(info.get("api_base") or "")
+            self._gateway_ws_url = str(info.get("ws_url") or "")
+            if self._gateway_detected:
+                logger.info(f"微信互联网关版：已识别网关类型 {self._gateway_mode}，接口 {self._gateway_api_base}")
+            else:
+                logger.warning(f"微信互联网关版：自动识别网关类型失败（{self._gateway_url}），暂按独立网关连接")
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"微信互联网关版：网关地址解析失败：{error}")
+
+    def _effective_ws_url(self) -> str:
+        """返回连接器实际使用的 WebSocket 地址。"""
+        if self._gateway_enabled:
+            return f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        return self._gateway_ws_url or ""
+
+    def _gateway_ready(self) -> bool:
+        """当前是否具备可用网关服务（内嵌或外部）。"""
+        return bool(self._gateway_enabled or self._effective_ws_url() or self._gateway_url)
+
     def _start_core(self) -> None:
+        ws_url = self._effective_ws_url()
+        if not ws_url:
+            if self._gateway_enabled:
+                ws_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+            else:
+                logger.warning("微信互联网关版：网关地址无效，跳过连接器启动")
+                return
+        if not ws_url.startswith(("ws://", "wss://")):
+            logger.warning("微信互联网关版：网关地址无效，跳过连接器启动")
+            return
         with self._lock:
-            if not self._gateway_url.startswith(("ws://", "wss://")):
-                self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
             if self._core is not None and self._core.is_alive():
-                if getattr(self._core, "gateway_url", "") == self._gateway_url:
+                if getattr(self._core, "gateway_url", "") == ws_url:
                     return
                 try:
                     self._core.stop()
                 except Exception:
                     pass
             self._core = RelayConnectorCore(
-                gateway_url=self._gateway_url,
+                gateway_url=ws_url,
                 identity=self._identity,
                 devices=self._devices,
                 save_devices=self._save_devices,
@@ -275,12 +358,29 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     def _ensure_core(self) -> None:
         if not self._enabled:
             return
-        if not self._gateway_url.startswith(("ws://", "wss://")):
-            self._gateway_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
-        # 先确保内嵌网关存活，再检查连接器，避免连接器先于网关启动后进入异常重连
-        self._start_embedded_gateway()
+        if self._gateway_enabled:
+            # 先确保内嵌网关存活，再检查连接器，避免连接器先于网关启动后进入异常重连
+            self._start_embedded_gateway()
+            ws_url = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        else:
+            if not self._gateway_ws_url:
+                self._resolve_gateway()
+            elif not self._gateway_detected and not (self._core and self._core.connected):
+                old_ws = self._gateway_ws_url
+                self._resolve_gateway()
+                if self._gateway_ws_url and old_ws and self._gateway_ws_url != old_ws:
+                    core = self._core
+                    self._core = None
+                    if core is not None:
+                        try:
+                            core.stop()
+                        except Exception:
+                            pass
+            ws_url = self._gateway_ws_url or ""
+        if not ws_url:
+            return
         core = self._core
-        if core is None or not core.is_alive() or getattr(core, "gateway_url", "") != self._gateway_url:
+        if core is None or not core.is_alive() or getattr(core, "gateway_url", "") != ws_url:
             self._start_core()
 
     def auto_signin_tick(self) -> None:
@@ -324,7 +424,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         try:
             from apscheduler.triggers.interval import IntervalTrigger
 
-            if self._enabled:
+            if self._enabled and self._gateway_enabled:
                 services.append(
                     {
                         "id": "AgentTrustRelay.GatewayWatchdog",
@@ -344,7 +444,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "kwargs": {},
                     }
                 )
-            if self._enabled and self._aliyun_ak and self._aliyun_sk and self._ddns_domain:
+            if self._enabled and self._esa_enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain):
                 services.append(
                     {
                         "id": "AgentTrustRelay.EsaSync",
@@ -354,7 +454,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "kwargs": {},
                     }
                 )
-            if self._enabled and self._gateway_url:
+            if self._enabled and self._gateway_ready():
                 services.append(
                     {
                         "id": "AgentTrustRelay.Watchdog",
@@ -364,7 +464,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "kwargs": {},
                     }
                 )
-            if self._enabled and self._gateway_url:
+            if self._enabled and self._gateway_ready():
                 services.append(
                     {
                         "id": "AgentTrustRelay.WxSubscribePush",
@@ -416,16 +516,17 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "RELAY_WX_STATE": "formal",
                 "RELAY_EMBEDDED_HOST": "127.0.0.1",
                 "RELAY_EMBEDDED_PORT": str(self._gw_port),
-                "RELAY_HUB_ENABLED": "1" if self._hub_enabled else "0",
+                "RELAY_HUB_ENABLED": "1" if (self._gateway_enabled and self._hub_enabled) else "0",
                 "RELAY_HUB_URL": self._hub_url,
                 "RELAY_HUB_GATEWAY_ID": self._hub_gateway_id,
                 "RELAY_HUB_GATEWAY_SECRET": self._hub_gateway_secret,
-                "RELAY_HUB_LEGACY_OPENID": "1" if self._hub_legacy_openid else "0",
             }
         )
         return env
 
     def _start_embedded_gateway(self) -> None:
+        if not self._gateway_enabled:
+            return
         with self._lock:
             proc = self._gw_proc
             if proc is not None and proc.poll() is None:
@@ -469,7 +570,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             self._stop_embedded_gateway_locked()
 
     def _ensure_embedded_gateway(self) -> None:
-        if not self._enabled:
+        if not (self._enabled and self._gateway_enabled):
             return
         with self._lock:
             proc = self._gw_proc
@@ -614,6 +715,8 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     def renew_certificate(self, force: bool = True) -> Dict[str, Any]:
         """手动续签证书；返回统一结果字典。"""
+        if not self._esa_enabled:
+            return {"success": False, "message": "ESA 自动配置未开启"}
         if not (self._aliyun_ak and self._aliyun_sk):
             return {"success": False, "message": "未配置阿里云 AccessKey ID / Secret"}
         domains = self._cert_domains()
@@ -685,7 +788,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     def esa_sync_tick(self) -> None:
         """定时读取宿主 IPv6 文件，自动更新 ESA 记录/回源规则，并申请或续签免费证书。"""
-        if not (self._enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain)):
+        if not (self._enabled and self._esa_enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain)):
             return
         state = self.get_data("esa_state") or {}
         now = time.time()
@@ -720,6 +823,8 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     async def api_gateway_proxy(self, request: Request, rest: str = "") -> Response:
         """匿名代理到内嵌 Gateway（/api/relay/* 与 /api/admin/*，支持流式响应）。"""
+        if not self._gateway_enabled:
+            return JSONResponse(status_code=404, content={"success": False, "detail": "内嵌网关服务未开启"})
         full = request.url.path or ""
         prefix = "/api/admin/" if "/api/admin/" in full else "/api/relay/"
         target = f"http://127.0.0.1:{self._gw_port}{prefix}{rest}"
@@ -772,7 +877,16 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     # ------------------------------------------------------------------ gateway HTTP helpers
     def _http_base(self) -> str:
-        url = self._gateway_url
+        if not self._gateway_enabled:
+            if self._gateway_api_base:
+                return self._gateway_api_base
+            url = self._gateway_url
+            if not url:
+                return ""
+            if "://" not in url:
+                url = "https://" + url
+        else:
+            url = self._gateway_url
         if url.startswith("wss://"):
             url = "https://" + url[6:]
         elif url.startswith("ws://"):
@@ -1059,7 +1173,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     # ------------------------------------------------------------------ UI
     def get_form(self) -> Tuple[Optional[List[dict]], Dict[str, Any]]:
-        """返回全能版插件配置表单。"""
+        """返回全能版插件配置表单（ESA / 内嵌网关按开关条件显示）。"""
         def field(model, label, placeholder="", field_type="text", hint=None):
             props = {"model": model, "label": label, "placeholder": placeholder, "type": field_type}
             if hint:
@@ -1067,113 +1181,111 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 props["persistent-hint"] = True
             return {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [{"component": "VTextField", "props": props}]}
 
-        form = [
-            {
-                "component": "VForm",
-                "content": [
-                    {
-                        "component": "VRow",
-                        "content": [
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 6},
-                                "content": [
-                                    {
-                                        "component": "VSwitch",
-                                        "props": {
-                                            "model": "enabled",
-                                            "label": "启用插件",
-                                            "hint": "启用后自动启动内嵌 Gateway 与连接器",
-                                            "persistent-hint": True,
-                                        },
-                                    }
-                                ],
-                            },
-                            field("site_name", "站点显示名称", "我家的 NAS"),
-                            field("aliyun_access_key_id", "阿里云 AccessKey ID", "LTAI..."),
-                            field("aliyun_access_key_secret", "阿里云 AccessKey Secret", "填写后自动配置 ESA/DDNS", "password"),
-                            field("ddns_domain", "DDNS 域名", "nas.example.com"),
-                            field("origin_domain", "回源/小程序访问域名", "mp.example.com"),
-                            field("origin_port", "回源端口", "3000", hint="MoviePilot 对外端口，默认 3000"),
-                            field("ipv6_file", "宿主 IPv6 文件", "/config/relay-allinone-host-ipv6.txt"),
-                            field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）"),
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 6},
-                                "content": [{
-                                    "component": "VSwitch",
-                                    "props": {
-                                        "model": "ssl_auto_enabled",
-                                        "label": "自动申请 / 自动续签免费 SSL 证书",
-                                        "hint": "配置阿里云密钥、DDNS 域名、回源域名后，自动创建 ESA 解析/回源并申请 Let's Encrypt 免费证书",
-                                        "persistent-hint": True,
-                                    },
-                                }],
-                            },
-                            field("wx_appid", "小程序 AppID", "默认小程序 AppID"),
-                            field("wx_appsecret", "小程序 AppSecret", "默认小程序 AppSecret", "password"),
-                            field("wx_template_id", "订阅消息模板 ID", "订阅消息模板 ID"),
-                            field("public_base_url", "小程序访问基础地址", "https://mp.example.com/api/v1/plugin/AgentTrustRelay"),
-                            field("auto_signin_date", "自动签到日期（留空=每天）", "", "date", "留空表示每天执行；选择日期后仅在当天执行一次"),
-                            field("auto_signin_time", "自动签到时间", "08:00", "time", "保存后自动转换为 cron 表达式执行"),
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 6},
-                                "content": [{
-                                    "component": "VSwitch",
-                                    "props": {
-                                        "model": "auto_signin_enabled",
-                                        "label": "定时自动站点签到",
-                                        "hint": "开启后按上面日期时间自动执行站点签到",
-                                        "persistent-hint": True,
-                                    },
-                                }],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 6},
-                                "content": [{
-                                    "component": "VSwitch",
-                                    "props": {
-                                        "model": "hub_enabled",
-                                        "label": "启用中心服务 Hub（多网关共用 MP小程序公共版）",
-                                        "hint": "开启后登录与订阅消息经 Hub；AppSecret 只保存在 Hub",
-                                        "persistent-hint": True,
-                                    },
-                                }],
-                            },
-                            field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）"),
-                            field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得"),
-                            field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password"),
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 6},
-                                "content": [{
-                                    "component": "VSwitch",
-                                    "props": {
-                                        "model": "hub_legacy_openid",
-                                        "label": "迁移网关旧 openid 数据",
-                                        "hint": "仅切换 Hub 时迁移旧绑定使用，完成后关闭",
-                                        "persistent-hint": True,
-                                    },
-                                }],
-                            },
-                        ],
-                    },
-                    {
-                        "component": "VAlert",
-                        "props": {
-                            "type": "info",
-                            "variant": "tonal",
-                            "text": "ESA 自动配置：保存阿里云 AccessKey ID/Secret、DDNS 域名和回源域名后，插件会自动维护 AAAA 解析与回源规则，并自动申请免费 SSL 证书。证书公钥保存到本地 /config/relay-allinone/certs，私钥由阿里云 ESA 托管；插件卸载时会自动删除本地证书。",
-                        },
-                    },
-                ],
+        def switch(model, label, hint):
+            return {
+                "component": "VCol",
+                "props": {"cols": 12, "md": 6},
+                "content": [{
+                    "component": "VSwitch",
+                    "props": {"model": model, "label": label, "hint": hint, "persistent-hint": True},
+                }],
             }
-        ] + self.get_trust_form_fields()
+
+        builtin_ws = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
+        main_fields = [
+            switch("enabled", "启用插件", "启用后按下方开关运行内嵌网关/外部网关与微信能力"),
+            switch("gateway_enabled", "启用内嵌网关服务", "开启后插件自动启动内置 Relay Gateway，网关服务地址自动使用本插件服务地址；关闭时与微信互联标准版一致，可自由填写外部网关"),
+            field("site_name", "站点显示名称", "我家的 NAS"),
+        ]
+        if self._gateway_enabled:
+            main_fields.append({
+                "component": "VCol",
+                "props": {"cols": 12, "md": 6},
+                "content": [{
+                    "component": "VTextField",
+                    "props": {
+                        "model": "gateway_url",
+                        "label": "网关服务地址（自动）",
+                        "placeholder": builtin_ws,
+                        "disabled": True,
+                        "hint": "内嵌网关已开启，自动填写为本插件内置网关服务地址",
+                        "persistent-hint": True,
+                    },
+                }],
+            })
+        else:
+            main_fields.append(field("gateway_url", "网关域名/地址", "relay.example.com", hint="只填域名即可，自动识别独立网关或插件版网关（与标准版一致）"))
+        main_fields.extend([
+            switch("auto_signin_enabled", "定时自动站点签到", "开启后按下面日期时间自动执行站点签到"),
+            field("auto_signin_date", "自动签到日期（留空=每天）", "", "date", "留空表示每天执行；选择日期后仅在当天执行一次"),
+            field("auto_signin_time", "自动签到时间", "08:00", "time", "保存后自动转换为 cron 表达式执行"),
+            switch("esa_enabled", "启用 ESA 自动配置（默认关闭）", "开启后显示阿里云 AccessKey、DDNS/回源域名、回源端口、自动 SSL 证书等配置；关闭时不显示且不运行任何 ESA 功能"),
+        ])
+
+        content: List[dict] = [{"component": "VRow", "content": main_fields}]
+
+        if self._gateway_enabled:
+            content.append({
+                "component": "VAlert",
+                "props": {
+                    "type": "info",
+                    "variant": "tonal",
+                    "text": "内嵌网关服务已开启：插件会自动启动内置 Relay Gateway，连接器使用本插件服务地址。下面的小程序配置与 Hub 属于网关服务，随内嵌网关一起启用/关闭；留空使用部署默认小程序配置。",
+                },
+            })
+            content.append({
+                "component": "VRow",
+                "content": [
+                    field("wx_appid", "小程序 AppID", "默认小程序 AppID"),
+                    field("wx_appsecret", "小程序 AppSecret", "默认小程序 AppSecret", "password"),
+                    field("wx_template_id", "订阅消息模板 ID", "订阅消息模板 ID"),
+                    field("public_base_url", "小程序访问基础地址", f"https://mp.example.com/api/v1/plugin/{self.__class__.__name__}"),
+                    switch("hub_enabled", "启用中心服务 Hub（多网关共用 MP小程序公共版）", "Hub 随网关服务开启/关闭；开启后登录与订阅消息经 Hub，AppSecret 只保存在 Hub"),
+                    field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）"),
+                    field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得"),
+                    field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password"),
+                ],
+            })
+        else:
+            content.append({
+                "component": "VAlert",
+                "props": {
+                    "type": "info",
+                    "variant": "tonal",
+                    "text": "内嵌网关服务已关闭：插件按标准版方式连接外部网关，网关地址可自由填写，不显示内嵌网关与 Hub 配置。",
+                },
+            })
+
+        if self._esa_enabled:
+            content.append({
+                "component": "VRow",
+                "content": [
+                    field("aliyun_access_key_id", "阿里云 AccessKey ID", "LTAI..."),
+                    field("aliyun_access_key_secret", "阿里云 AccessKey Secret", "填写后自动配置 ESA/DDNS", "password"),
+                    field("ddns_domain", "DDNS 域名", "nas.example.com"),
+                    field("origin_domain", "回源/小程序访问域名", "mp.example.com"),
+                    field("origin_port", "回源端口", "3000", hint="MoviePilot 对外端口，默认 3000"),
+                    field("ipv6_file", "宿主 IPv6 文件", "/config/relay-allinone-host-ipv6.txt"),
+                    field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）"),
+                    switch("ssl_auto_enabled", "自动申请 / 自动续签免费 SSL 证书", "配置阿里云密钥、DDNS 域名、回源域名后，自动创建 ESA 解析/回源并申请 Let's Encrypt 免费证书"),
+                ],
+            })
+            content.append({
+                "component": "VAlert",
+                "props": {
+                    "type": "info",
+                    "variant": "tonal",
+                    "text": "ESA 自动配置：保存阿里云 AccessKey ID/Secret、DDNS 域名和回源域名后，插件会自动维护 AAAA 解析、CNAME 接入所需的阿里云 DNS CNAME 与回源规则，并自动申请免费 SSL 证书。证书公钥保存到本地 /config/relay-allinone/certs，私钥由阿里云 ESA 托管；插件卸载时会自动删除本地证书。",
+                },
+            })
+
+        form = [{"component": "VForm", "content": content}] + self.get_trust_form_fields()
         defaults = {
             "enabled": False,
+            "gateway_enabled": True,
+            "gateway_url": builtin_ws if self._gateway_enabled else (self._gateway_input or self._gateway_url),
             "site_name": "我家的 NAS",
+            "esa_enabled": False,
             "aliyun_access_key_id": "",
             "aliyun_access_key_secret": "",
             "ddns_domain": "",
@@ -1193,7 +1305,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "hub_url": "https://relay.example.com/hub",
             "hub_gateway_id": "",
             "hub_gateway_secret": "",
-            "hub_legacy_openid": False,
             "trusted_users": [],
         }
         return form, defaults
@@ -1299,11 +1410,12 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "props": {
                     "type": "success" if status["connected"] else "warning",
                     "variant": "tonal",
-                    "text": f"Gateway 连接：{'已连接' if status['connected'] else '未连接'} · 站点 {status['site_id']} · 已绑定设备 {status['devices']} 台",
+                    "text": f"{'内嵌网关' if self._gateway_enabled else '外部网关'}连接：{'已连接' if status['connected'] else '未连接'} · 站点 {status['site_id']} · 已绑定设备 {status['devices']} 台",
                 },
             }
         ]
-        comps.append(self._cert_page_component())
+        if self._esa_enabled:
+            comps.append(self._cert_page_component())
         if not status["connected"]:
             comps.append(
                 {

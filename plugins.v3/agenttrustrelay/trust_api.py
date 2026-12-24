@@ -239,67 +239,6 @@ class TrustApiMixin:
                 detail = str(error.code)
             raise RuntimeError(str(detail))
 
-    def _wx_resolve_bindings(self) -> bool:
-        """把 Hub 模式下已迁移的旧 openid 绑定自动替换为 uid，并导入旧本地订阅次数。"""
-        if not (self._enabled and self._gateway_url):
-            return False
-        bindings = self._wx_bindings()
-        if not bindings:
-            return False
-        pending = sorted({str(v) for v in bindings.values() if v and not str(v).startswith("u_")})
-        if not pending:
-            return False
-        try:
-            result = self._gateway_request(
-                "/api/relay/wx/resolve",
-                method="POST",
-                payload={"legacy_openids": pending},
-                timeout=6,
-            )
-        except Exception:
-            return False
-        data = result.get("data") or {}
-        mapping = data.get("mapping") or {}
-        if not isinstance(mapping, dict) or not mapping:
-            return False
-        changed = False
-        quotas = self._wx_quotas()
-        for username, old_value in list(bindings.items()):
-            uid = str(mapping.get(str(old_value)) or "").strip()
-            if not uid or uid == old_value:
-                continue
-            bindings[username] = uid
-            changed = True
-            quota = max(0, int(quotas.get(username, 0) or 0))
-            if data.get("hub") and quota > 0:
-                pending_quota = quota
-                chunk = 0
-                while pending_quota > 0:
-                    take = min(pending_quota, 10)
-                    try:
-                        grant = self._gateway_request(
-                            "/api/relay/wx/quota",
-                            method="POST",
-                            payload={
-                                "uid": uid,
-                                "count": take,
-                                "event_id": f"legacy:{uid}:{username}:{chunk}",
-                            },
-                            timeout=8,
-                        )
-                        gdata = grant.get("data") or {}
-                        if gdata.get("hub") and gdata.get("available") is not None:
-                            quotas[username] = max(0, int(gdata.get("available") or 0))
-                    except Exception as error:  # noqa: BLE001
-                        logger.warning(f"智能体授信：迁移旧订阅额度失败：{error}")
-                        break
-                    pending_quota -= take
-                    chunk += 1
-        if changed:
-            self.save_data(self._DATA_BINDINGS, bindings)
-            self.save_data(self._DATA_QUOTA, quotas)
-        return changed
-
     def _wx_sync_quota(self, username: str) -> Optional[int]:
         """向 Gateway 查询 Hub 模式下的权威剩余次数；非 Hub 模式返回 None。"""
         if not (self._enabled and self._gateway_url):
@@ -421,7 +360,6 @@ class TrustApiMixin:
     def api_wx_status(self, payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
         """查询当前用户的微信绑定状态、剩余推送次数与推送是否就绪。"""
         username = str(payload.username or "")
-        self._wx_resolve_bindings()
         bindings = self._wx_bindings()
         quotas = self._wx_quotas()
         synced = self._wx_sync_quota(username)
@@ -1533,7 +1471,6 @@ class TrustApiMixin:
         """后台服务：扫描 outbox 新事件，向已绑定微信的用户推送订阅消息。"""
         if not (self._enabled and self._wx_config_ready()):
             return
-        self._wx_resolve_bindings()
         bindings = self._wx_bindings()
         if not bindings:
             return
