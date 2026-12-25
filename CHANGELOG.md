@@ -1,3 +1,10 @@
+## 2026-12-26 — v2.11.0
+
+- **架构收口：Hub 是必须的中心服务，不存在“可选 Hub”。** 插件配置表单移除 Hub 地址/Gateway ID/Gateway Secret 字段（旧配置自动清理）；小程序 AppID/AppSecret/订阅模板 ID 只在 Hub 管理页配置。
+- 插件页增加「网关管理页」地址与按钮：`<网关访问域名>/api/v1/plugin/AgentTrustRelay/gateway-admin`；提示第一次进入需先设置管理员账号和密码。
+- 内嵌网关管理页只配置 Hub 地址、Gateway ID、Gateway Secret（必选，保存后立即生效）与 Gateway 公开地址/站点授权；不再让用户配置小程序信息。
+- 内嵌网关查询 Hub 就绪状态改为经网关 `/api/relay/wx/config`；未配置 Hub 时插件页阻止生成二维码并提示先到网关管理页配置。
+
 ## 2026-12-26 — v2.10.5
 
 - 修复手动「立即续签证书」：当前证书有效且距到期超过续签窗口时不再强制调用 ApplyCertificate 重复申请（之前会生成新的 pending 证书，90 秒等待超时后误报申请失败）。

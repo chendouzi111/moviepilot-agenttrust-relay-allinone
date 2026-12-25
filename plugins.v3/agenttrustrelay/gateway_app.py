@@ -31,10 +31,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from nacl.secret import SecretBox
 
 DB_PATH = os.environ.get("RELAY_DB", os.path.join(os.path.dirname(__file__), "relay.db"))
-WX_APPID = os.environ.get("RELAY_WX_APPID", "")
-WX_SECRET = os.environ.get("RELAY_WX_SECRET", "")
-WX_TEMPLATE_ID = os.environ.get("RELAY_WX_TEMPLATE_ID", "").strip()
-WX_STATE = os.environ.get("RELAY_WX_STATE", "trial").strip() or "trial"
+# 小程序 AppID/AppSecret/模板 ID 只在 Hub 保存，网关不读取也不保存这些配置
 WX_MOCK = os.environ.get("RELAY_WX_MOCK", "0") in ("1", "true", "yes")
 PUBLIC_BASE_URL = os.environ.get("RELAY_PUBLIC_BASE_URL", "https://relay.example.com")
 NEW_SITE_AUTH_DEFAULT = os.environ.get("RELAY_NEW_SITE_AUTH_DEFAULT", "pending").strip() or "pending"
@@ -256,10 +253,6 @@ def init_db() -> None:
         _add_col(db, "memberships", "wx_name", "TEXT NOT NULL DEFAULT ''")
         # migrate env defaults into encrypted settings once
         defaults = {
-            "wx_appid": (WX_APPID, False),
-            "wx_appsecret": (WX_SECRET, True),
-            "wx_template_id": (WX_TEMPLATE_ID, False),
-            "wx_state": (WX_STATE, False),
             "public_base_url": (PUBLIC_BASE_URL, False),
             "new_site_auth": (NEW_SITE_AUTH_DEFAULT if NEW_SITE_AUTH_DEFAULT in ("pending", "approved") else "pending", False),
         }
@@ -350,26 +343,18 @@ def wx_default_config() -> Dict[str, str]:
 
 
 def hub_config() -> Dict[str, Any]:
-    """返回当前 Hub 配置。env 非空时以 env（全能版插件配置）为准，否则读管理页设置。"""
-    env_used = bool(HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV)
-    if env_used:
-        return {
-            "enabled": HUB_ENABLED_ENV,
-            "url": HUB_URL_ENV,
-            "gateway_id": HUB_GATEWAY_ID_ENV,
-            "secret": HUB_GATEWAY_SECRET_ENV,
-        }
+    """返回当前 Hub 配置：管理页保存值优先，环境变量只作为未保存时的部署默认值；Hub 必须配置。"""
     return {
-        "enabled": setting_get("hub_enabled", "0") in ("1", "true", "yes"),
-        "url": setting_get("hub_url", "").strip().rstrip("/"),
-        "gateway_id": setting_get("hub_gateway_id", "").strip(),
-        "secret": dec_secret(setting_get("hub_gateway_secret_enc", "")).strip(),
+        "enabled": True,
+        "url": (setting_get("hub_url", "").strip() or HUB_URL_ENV).rstrip("/"),
+        "gateway_id": setting_get("hub_gateway_id", "").strip() or HUB_GATEWAY_ID_ENV,
+        "secret": dec_secret(setting_get("hub_gateway_secret_enc", "")).strip() or HUB_GATEWAY_SECRET_ENV,
     }
 
 
 def hub_ready(cfg: Optional[Dict[str, Any]] = None) -> bool:
     cfg = cfg or hub_config()
-    return bool(cfg.get("enabled") and cfg.get("url") and cfg.get("gateway_id") and cfg.get("secret"))
+    return bool(cfg.get("url") and cfg.get("gateway_id") and cfg.get("secret"))
 
 
 def _hub_signature(secret: str, method: str, path: str, timestamp: str, body: bytes) -> str:
@@ -544,7 +529,7 @@ async def auth_wx(payload: Dict[str, Any]):
     )
     visible = [r for r in rows if wx_authorized(openid, r)]
     if rows and not visible:
-        raise HTTPException(status_code=403, detail="未授权使用默认小程序配置，请联系管理员")
+        raise HTTPException(status_code=403, detail="请先在网关管理页配置 Hub 地址、Gateway ID、Gateway Secret")
     sites = [
         {
             "site_id": r["site_id"],
@@ -1216,7 +1201,7 @@ td input,td select{width:100%;font-size:12px;padding:5px}
 <div><label>Gateway ID</label><input id="h_gid" placeholder="在 Hub 管理页创建网关后获得"></div>
 <div><label>Gateway Secret（留空不修改）</label><input id="h_secret" placeholder="已加密保存，留空不修改"></div>
 </div>
-<p class="muted">内置网关只负责小程序到 MoviePilot 的加密中转与配对；登录换 uid、订阅配额与消息推送经 Hub，小程序 AppID/AppSecret/模板 ID 只保存在 Hub。由环境变量配置时此卡片只读。</p>
+<p class="muted">Hub 是必须配置的中心服务：这里填写 Hub 接口地址、Gateway ID、Gateway Secret；小程序 AppID/AppSecret/订阅模板 ID 只在 Hub 管理页配置。保存后立即生效，无需改插件。</p>
 <div style="margin-top:10px"><button id="saveHub">保存 Hub 配置</button> <span class="muted" id="hubMsg"></span></div></div>
 
 <div class="card"><h2>管理员账号</h2>
@@ -1252,7 +1237,7 @@ async function load(){const d=await api('/api/admin/overview');SITES=d.sites||[]
  document.getElementById('a_user').value=(d.admin&&d.admin.username)||'';
  const h=d.hub||{};document.getElementById('h_url').value=h.url||'';document.getElementById('h_gid').value=h.gateway_id||'';document.getElementById('h_secret').value='';
  document.getElementById('h_secret').placeholder=h.secret_configured?'已加密保存，留空不修改':'未配置';
- for(const id of ['h_url','h_gid','h_secret','saveHub']){document.getElementById(id).disabled=!!h.env_locked;}
+
  document.getElementById('s_base').placeholder=d.defaults.public_base_url_overridden?'已覆盖，清空并保存恢复默认':'留空自动使用回源域名';
  renderTable();renderAudit(d.audit||[]);}
 document.getElementById('saveSettings').onclick=async()=>{try{const body={public_base_url:val('s_base'),new_site_auth:val('s_new')};await api('/api/admin/settings',{method:'PUT',body:JSON.stringify(body)});document.getElementById('setMsg').textContent='已保存';await load();}catch(e){document.getElementById('setMsg').textContent=e.message;}};
@@ -1484,7 +1469,7 @@ def _admin_overview() -> Dict[str, Any]:
             **hub_config(),
             "secret_configured": bool(hub_config().get("secret")),
             "secret": "",
-            "env_locked": bool(HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV),
+            "env_locked": False,
         },
         "sites": sites,
         "audit": [{"ts": r["ts"], "actor": r["actor"], "action": r["action"], "detail": r["detail"]} for r in audit_rows],
@@ -1500,10 +1485,6 @@ async def admin_overview(request: Request):
 @app.put("/api/admin/hub")
 async def admin_hub_update(request: Request, payload: Dict[str, Any]):
     _admin_require(request, csrf=True)
-    if HUB_ENABLED_ENV or HUB_URL_ENV or HUB_GATEWAY_ID_ENV or HUB_GATEWAY_SECRET_ENV:
-        raise HTTPException(status_code=409, detail="当前由部署环境变量配置 Hub，请在插件配置中修改")
-    if "hub_enabled" in payload:
-        setting_set("hub_enabled", "1" if payload["hub_enabled"] else "0")
     if "hub_url" in payload:
         url = str(payload["hub_url"] or "").strip().rstrip("/")
         if url and not url.startswith("https://"):
@@ -1542,7 +1523,7 @@ async def admin_settings(request: Request, payload: Dict[str, Any]):
             if value:
                 setting_set(ov_key, value)
             else:
-                setting_del(ov_key)  # 清空即恢复部署者默认小程序配置
+                setting_del(ov_key)  # 清空即恢复环境变量默认值
     if "new_site_auth" in payload:
         v = str(payload["new_site_auth"] or "")
         if v not in ("pending", "approved"):

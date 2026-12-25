@@ -28,7 +28,7 @@ curl -X GET "http://127.0.0.1:3000/api/v1/plugin/install/AgentTrustRelay?force=t
 - `gateway_url: relay.example.com  # 只填域名即可，自动识别独立网关/插件版网关`
 - `site_name: 我家的 NAS`
 - 智能助手权限：统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制
-- 微信互联网关版的小程序 AppID / AppSecret / 模板 ID 统一在 Hub 配置，插件与内嵌网关管理页均不保存；Gateway 公开地址可在插件配置中填写，留空自动使用回源域名
+- 小程序 AppID / AppSecret / 模板 ID 统一在 Hub 配置，插件与内嵌网关管理页均不保存；内嵌网关管理页配置 Hub（必选）与 Gateway 公开地址
 
 5. 验证：
 
@@ -42,7 +42,7 @@ curl "http://127.0.0.1:3000/api/v1/plugin/AgentTrustRelay/relay/status" \
 ## 2.1 网关管理页
 
 - 打开 `https://<Gateway 域名>/admin`：首次访问创建管理员账号密码（scrypt 哈希存数据库），之后可在页内修改账号/密码。
-- 内嵌网关管理页只保留 Gateway 公开地址、站点授权与 Hub 连接信息；小程序 AppID/AppSecret/模板 ID 请到 Hub 管理页配置。
+- 内嵌网关管理页配置 Hub（Hub 地址/Gateway ID/Gateway Secret，必选）、Gateway 公开地址与站点授权；小程序 AppID/AppSecret/模板 ID 只在 Hub 管理页配置。
 - 站点授权列表列：站点名称（插件上报、只读）、openid、可绑定数、授权状态、用户授权、保存；点击站点名称展开普通用户子行，普通用户不能改可绑定数。
 - 站点名称必须非空且全局唯一（Gateway + 插件双重校验）；新站点使用默认配置时默认待授权，可在管理页修改默认授权策略、站点授权、openid 授权和每站点绑定上限。
 - 小程序内「网关管理」直接进入原生管理页，不需要 web-view 业务域名；支持按当前选中站点所属网关切换管理地址。

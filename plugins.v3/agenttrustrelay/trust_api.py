@@ -59,7 +59,7 @@ class TrustApiMixin:
         self._wx_gateway_checked = 0.0
 
     def get_trust_form_fields(self) -> List[dict]:
-        """授信名单表单字段（供子类 get_form 追加）。微信小程序配置统一放在 Gateway，不再由插件保存。"""
+        """授信名单表单字段（供子类 get_form 追加）。小程序 AppID/AppSecret/订阅模板 ID 统一只在 Hub 保存，插件和网关都不保存；插件/网关只配置 Hub 地址、Gateway ID、Gateway Secret。"""
         return [
             {
                 "component": "VRow",
@@ -91,9 +91,9 @@ class TrustApiMixin:
         quotas = self._wx_quotas()
         bound_text = "、".join(f"{name}（剩余 {quotas.get(name, 0)} 条）" for name in bindings) or "（暂无绑定）"
         push_text = (
-            f"微信推送由 Gateway 统一配置（AppID / AppSecret / 订阅消息模板均保存在 Gateway，插件不保存）；已绑定用户：{bound_text}"
+            f"微信推送统一由 Hub 提供（小程序 AppID / AppSecret / 订阅消息模板只在 Hub 保存，插件和网关都不保存）；已绑定用户：{bound_text}"
             if self._wx_config_ready()
-            else "微信推送未就绪：请确认 Gateway 已配置小程序 AppID / AppSecret / 订阅消息模板 ID，且插件已连接 Gateway。"
+            else "微信推送未就绪：请确认网关管理页已配置 Hub（地址/Gateway ID/Gateway Secret），并在 Hub 管理页配置小程序 AppID / AppSecret / 订阅消息模板 ID。"
         )
         comps = [
             {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "智能助手权限统一由 MoviePilot 用户管理 → 用户权限 → 智能助手 控制。"}},
@@ -1235,7 +1235,7 @@ class TrustApiMixin:
         return value
 
     def _wx_send_subscribe(self, openid: str, data: Dict[str, Any], retry: bool = True) -> Tuple[int, str]:
-        """通过 Gateway 调用微信订阅消息接口（AppID / AppSecret / 模板均在 Gateway）。"""
+        """通过 Gateway 调用微信订阅消息接口（AppID / AppSecret / 模板只在 Hub，Gateway 转发）。"""
         try:
             result = self._gateway_request(
                 "/api/relay/wx/subscribe/send",

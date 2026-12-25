@@ -51,11 +51,12 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 
 - **内嵌网关开启**（默认）：自动启动 `gateway_server.py`（`127.0.0.1:18778`），插件连接器连本地网关；内置网关只做小程序到 MoviePilot 的中转/配对/连接器，登录与推送固定经 Hub；无需公网服务器，只需要小程序能访问到本插件公开地址（例如经 ESA/反向代理的 `https://<域名>/api/v1/plugin/AgentTrustRelay`）。
 - **内嵌网关关闭**：表单显示「网关域名/地址」输入框，可自由填写外部 Relay Gateway（只需域名，插件自动识别独立网关/插件版网关），此时行为与「微信互联标准版」一致；Hub 配置区域隐藏且不生效。
-- **小程序信息统一在 Hub**：内嵌网关开启时固定通过 Hub 完成登录与订阅消息；插件表单和内嵌网关管理页都不再提供 AppID/AppSecret/订阅模板 ID 填写项。
+- **Hub 必选，且配置在网关管理页**：打开内嵌网关管理页填写 Hub 地址、Gateway ID、Gateway Secret；小程序 AppID/AppSecret/订阅模板 ID 只在 Hub 管理页配置。插件表单不再填写 Hub 或小程序信息。
 
 ## 6. 启用 ESA 自动配置（可选）
 
 1. 打开「启用 ESA 自动配置」开关，下方 ESA 字段会立即显示，填写后保存即可（无需保存后重开）。
+2. 打开内嵌网关管理页（插件页顶部按钮），在「中心服务 Hub」填写 Hub 地址、Gateway ID、Gateway Secret（必须）。
 2. 填写：
    - 阿里云 AccessKey ID / Secret（建议使用最小权限 RAM 用户：ESA 与 Aliyun DNS 所需权限）；
    - 网关访问域名（如 `mp.example.com`）、回源端口（MoviePilot 端口，默认 3000）；回源子域名由插件自动派生，无需填写 DDNS 域名；

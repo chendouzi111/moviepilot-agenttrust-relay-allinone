@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.5"
+    plugin_version = "2.11.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -106,10 +106,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _auto_signin_date = ""
     _auto_signin_time = "08:00"
     _auto_signin_cron = ""
-    _hub_enabled = False
-    _hub_url = ""
-    _hub_gateway_id = ""
-    _hub_gateway_secret = ""
     _gw_proc: Optional[subprocess.Popen] = None
     _gw_port = 18778
     _aliyun_ak = ""
@@ -142,10 +138,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._auto_signin_date = ""
         self._auto_signin_time = "08:00"
         self._auto_signin_cron = ""
-        self._hub_enabled = False
-        self._hub_url = ""
-        self._hub_gateway_id = ""
-        self._hub_gateway_secret = ""
         self._ssl_auto_enabled = True
         self._ssl_renew_days = 30
         self._cert_dir = "/config/relay-allinone/certs"
@@ -157,6 +149,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             key for key in (
                 "wechat_appid", "wechat_appsecret", "wechat_template_id", "wechat_state", "hub_legacy_openid",
                 "wx_appid", "wx_appsecret", "wx_template_id", "hub_enabled",
+                "hub_url", "hub_gateway_id", "hub_gateway_secret",
             )
             if key in config
         ]
@@ -189,11 +182,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 logger.warning(f"微信互联网关版：自动签到时间配置无效：{err}")
             else:
                 self._auto_signin_cron = cron
-        # 内置网关固定通过 Hub 完成小程序登录与订阅消息；小程序 AppID/密钥/模板只保存在 Hub
-        self._hub_enabled = self._gateway_enabled
-        self._hub_url = str(config.get("hub_url") or "https://relay.example.com/hub").strip().rstrip("/")
-        self._hub_gateway_id = str(config.get("hub_gateway_id") or "").strip()
-        self._hub_gateway_secret = str(config.get("hub_gateway_secret") or "").strip()
         self._aliyun_ak = str(config.get("aliyun_access_key_id") or "").strip()
         self._aliyun_sk = str(config.get("aliyun_access_key_secret") or "").strip()
         # 表单只填一个「网关访问域名」；实际 AAAA 回源子域名自动派生，不再让用户填两个域名
@@ -492,9 +480,24 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             return first + "." + ".".join(labels[1:])
         return "origin." + value
 
-    def _hub_config_ready(self) -> bool:
-        """内置网关是否已配置 Hub 连接（小程序信息只在 Hub 保存）。"""
-        return bool(self._hub_url and self._hub_gateway_id and self._hub_gateway_secret)
+    def _gateway_hub_ready(self) -> bool:
+        """查询网关：Hub 是否已配置且 Hub 侧小程序信息就绪（网关管理页配置 Hub，Hub 管理页配置小程序）。"""
+        try:
+            self._prepare_identity()
+            url = self._http_base() + "/api/relay/wx/config"
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "X-Site-Id": self._identity["site_id"],
+                    "X-Site-Secret": self._identity["secret"],
+                },
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=5) as resp:
+                data = (json.loads(resp.read().decode("utf-8", errors="replace")) or {}).get("data") or {}
+            return bool(data.get("hub") and data.get("ready"))
+        except Exception:
+            return False
 
     def _gateway_env(self) -> Dict[str, str]:
         base_dir = "/config/relay-allinone"
@@ -514,10 +517,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "RELAY_NEW_SITE_AUTH_DEFAULT": "approved",
                 "RELAY_EMBEDDED_HOST": "127.0.0.1",
                 "RELAY_EMBEDDED_PORT": str(self._gw_port),
-                "RELAY_HUB_ENABLED": "1" if self._gateway_enabled else "0",
-                "RELAY_HUB_URL": self._hub_url,
-                "RELAY_HUB_GATEWAY_ID": self._hub_gateway_id,
-                "RELAY_HUB_GATEWAY_SECRET": self._hub_gateway_secret,
             }
         )
         return env
@@ -927,6 +926,21 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             self.save_data("esa_state", err_state)
             logger.warning(f"微信互联网关版：ESA 同步失败：{error}")
 
+    async def api_gateway_admin_page(self, request: Request) -> Response:
+        """代理内嵌 Gateway 的 /admin HTML 页，并把管理 API 路径改到插件代理前缀。"""
+        if not self._gateway_enabled:
+            return Response(content="内嵌网关服务未开启", status_code=404, media_type="text/plain")
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{self._gw_port}/admin")
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(req, timeout=8) as resp:
+                html_text = resp.read().decode("utf-8", errors="replace")
+            html_text = html_text.replace("'/api/admin/", "'/api/v1/plugin/AgentTrustRelay/api/admin/")
+            html_text = html_text.replace('"/api/admin/', '"/api/v1/plugin/AgentTrustRelay/api/admin/')
+            return Response(content=html_text, media_type="text/html; charset=utf-8")
+        except Exception as error:  # noqa: BLE001
+            return Response(content=f"内嵌网关管理页打开失败：{error}", status_code=502, media_type="text/plain")
+
     async def api_gateway_proxy(self, request: Request, rest: str = "") -> Response:
         """匿名代理到内嵌 Gateway（/api/relay/* 与 /api/admin/*，支持流式响应）。"""
         if not self._gateway_enabled:
@@ -1276,6 +1290,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "summary": "全能版内嵌 Relay Gateway 接口",
             },
             {
+                "path": "/gateway-admin",
+                "endpoint": self.api_gateway_admin_page,
+                "methods": ["GET"],
+                "auth": "apikey",
+                "allow_anonymous": True,
+                "summary": "全能版内嵌 Gateway 管理页",
+            },
+            {
                 "path": "/api/admin/{rest:path}",
                 "endpoint": self.api_gateway_proxy,
                 "methods": ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -1341,23 +1363,15 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
         content: List[dict] = [{"component": "VRow", "content": main_fields}]
 
+        admin_url = (self._public_base_url + "/gateway-admin") if self._public_base_url else "/api/v1/plugin/AgentTrustRelay/gateway-admin"
         content.append({
             "component": "VAlert",
             "props": {
                 "type": "info",
                 "variant": "tonal",
                 "show": "gateway_enabled",
-                "text": "内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器服务；小程序 AppID、AppSecret、订阅消息模板 ID 统一在中心服务 Hub 配置，插件与内置网关都不保存小程序密钥。",
+                "text": f"内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器服务；插件不再配置 Hub 或小程序信息。网关管理页：{admin_url}（第一次进入需先设置管理员账号和密码），在网关管理页填写 Hub 地址、Gateway ID、Gateway Secret；小程序 AppID、AppSecret、订阅消息模板 ID 统一在 Hub 管理页配置。",
             },
-        })
-        content.append({
-            "component": "VRow",
-            "props": {"show": "gateway_enabled"},
-            "content": [
-                field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）；小程序 AppID/密钥/模板在 Hub 管理页配置", show="gateway_enabled"),
-                field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得", show="gateway_enabled"),
-                field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password", show="gateway_enabled"),
-            ],
         })
         content.append({
             "component": "VAlert",
@@ -1415,9 +1429,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "auto_signin_enabled": False,
             "auto_signin_date": "",
             "auto_signin_time": "08:00",
-            "hub_url": "https://relay.example.com/hub",
-            "hub_gateway_id": "",
-            "hub_gateway_secret": "",
             "trusted_users": [],
         }
         return form, defaults
@@ -1588,6 +1599,18 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 },
             }
         ]
+        if self._gateway_enabled:
+            admin_url = (self._public_base_url + "/gateway-admin") if self._public_base_url else "/api/v1/plugin/AgentTrustRelay/gateway-admin"
+            comps.append({
+                "component": "div",
+                "html": (
+                    '<div style="margin:8px 0;padding:10px 12px;border:1px solid #c7d2fe;border-radius:12px;background:#eef2ff;">'
+                    f'<div style="font-size:12px;color:#3730a3;word-break:break-all;">网关管理页：{html.escape(admin_url)}</div>'
+                    f'<div style="margin-top:6px;"><a href="{html.escape(admin_url)}" target="_blank" rel="noopener" style="display:inline-block;padding:8px 14px;border-radius:10px;background:#4f46e5;color:#fff;font-size:13px;font-weight:700;text-decoration:none;">打开网关管理页</a></div>'
+                    '<div style="margin-top:6px;font-size:12px;color:#6b7280;">第一次进入需先设置管理员账号和密码；登录后填写 Hub 地址、Gateway ID、Gateway Secret，并检查站点授权。</div>'
+                    '</div>'
+                ),
+            })
         if self._esa_enabled:
             comps.append(self._ipv6_page_component())
             comps.append(self._cert_page_component())
@@ -1603,14 +1626,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 }
             )
             return comps
-        if self._gateway_enabled and not self._hub_config_ready():
+        if self._gateway_enabled and not self._gateway_hub_ready():
             comps.append(
                 {
                     "component": "VAlert",
                     "props": {
                         "type": "warning",
                         "variant": "tonal",
-                        "text": "内置网关只做小程序到 MoviePilot 的中转与配对，小程序 AppID、AppSecret、订阅消息模板 ID 统一在 Hub 配置。请先在插件配置中填写 Hub 地址、Gateway ID 和 Gateway Secret，再回来生成绑定二维码。",
+                        "text": "Hub 是必须配置的：请打开上方「网关管理页」填写 Hub 地址、Gateway ID、Gateway Secret，并在 Hub 管理页配置小程序 AppID/AppSecret/订阅模板 ID；完成后刷新本页再生成绑定二维码。",
                     },
                 }
             )

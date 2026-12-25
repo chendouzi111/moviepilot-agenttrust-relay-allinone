@@ -10,7 +10,7 @@
 - **内嵌网关开关**：开启时自动使用本插件服务地址；关闭后可填写外部网关地址，行为与「微信互联标准版」一致。
 - **ESA 开关（默认关闭）**：关闭时不显示任何 ESA 配置/页面内容，也不运行 ESA 同步与证书服务；开启后才显示阿里云 AccessKey、DDNS/回源域名、证书等板块。
 - **ESA IPv6 双通道**：优先在容器内每 10 分钟从测速站获取当前出口 IPv6（Docker IPv6 NAT 后即宿主机公网地址），失败时回退读取宿主机 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才更新 ESA，过滤临时地址轮换。
-- **Hub 跟随网关服务**：关闭内嵌网关时 Hub 自动停用；开启内嵌网关时可配置 Hub（可选）。
+- **Hub 强制接入**：内嵌网关只做小程序到 MoviePilot 的中转、配对与连接器；Hub 是必须的中心服务，插件配置不再填写 Hub 或小程序信息。请在内嵌网关管理页配置 Hub 地址、Gateway ID、Gateway Secret，在 Hub 管理页配置小程序 AppID/AppSecret/模板 ID。
 - **内置独立站点能力**：内置独立签到核心（`deps/ptsignin_core`）与 PT 站点保号规则，自动签到全部启用站点，支持定时自动签到；不依赖 `PTSiteSignIn` / `PTDepilerMp` 等第三方插件。
 - 已移除「迁移网关旧 openid 数据」功能与配置项。
 
@@ -49,7 +49,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | 配置项 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | 关 | 启用插件 |
-| `gateway_enabled` | 开 | 启用内嵌 Relay Gateway；开关即时显示/隐藏对应配置，无需保存重开；开启时 `gateway_url` 自动使用本插件服务地址 |
+| `gateway_enabled` | 开 | 启用内嵌 Relay Gateway；开关即时显示/隐藏对应配置，无需保存重开；开启时 `gateway_url` 自动使用本插件服务地址；Hub 配置在内嵌网关管理页填写（必选） |
 | `gateway_url` | 自动 | 开启内嵌网关时为只读自动地址 `ws://127.0.0.1:18778/api/relay/connector/ws`；关闭时可自由填写外部网关域名/地址（与微信互联标准版一致） |
 | `site_name` | 我家的 NAS | 站点显示名称（唯一、非空） |
 | `auto_signin_enabled/date/time` | 关 | 定时自动站点签到 |
@@ -59,7 +59,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 线路二 IPv6 文件：线路一（容器内测速站）失败时读取；主通道为线路一 |
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
 | `public_base_url` | 空 | 仅内嵌网关开启时显示；内置网关公开地址，用于生成绑定二维码，留空自动使用回源域名 |
-| `hub_url/hub_gateway_id/hub_gateway_secret` | 空 | 仅内嵌网关开启时显示；内置网关固定通过 Hub 完成登录与订阅消息，小程序 AppID/AppSecret/模板 ID 只在 Hub 配置 |
+
 | 智能助手权限 | — | 统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制 |
 
 > 安全提示：不要将真实 AccessKey、AppSecret、域名、模板 ID 提交到公开仓库；插件页面与配置只保存在你的 MoviePilot 中。
@@ -67,7 +67,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 ## 使用教程
 
 1. 安装并启用插件；保持「启用内嵌网关服务」开启时，插件自动启动内置 Relay Gateway 与连接器。
-2. 在插件页填写 Hub 地址、Gateway ID、Gateway Secret，确认「内嵌网关连接：已连接」并生成绑定二维码（小程序 AppID/AppSecret/订阅消息模板 ID 只在 Hub 管理页配置）。
+2. 打开内嵌网关管理页填写 Hub 地址、Gateway ID、Gateway Secret（必须），确认「内嵌网关连接：已连接」并生成绑定二维码；小程序 AppID/AppSecret/订阅消息模板 ID 只在 Hub 管理页配置。
 3. 打开「MP小程序公共版」→「绑定 NAS」扫描二维码，核对本次安全码后确认绑定。
 4. 进入 NAS → 使用 MoviePilot 账号登录，即可使用授信/通知/微信订阅推送/站点状态/签到/保号/插件管理/系统状态等功能。
 5. 如需公网自建 ESA：打开 `esa_enabled` 并填写阿里云密钥、DDNS 域名、回源域名；插件会通过双通道获取 IPv6，自动维护 AAAA 记录、Aliyun DNS CNAME、回源规则并申请/续签免费 SSL 证书（本地保存证书公钥 `cert.pem` 与 `meta.json`；ESA 不导出私钥）。
