@@ -1,69 +1,10 @@
 # 部署指南
 
-## 1. 部署 Relay Gateway（公网服务器）
+## 1. 部署 Relay Gateway
 
-### 目录准备
+Relay Gateway 已独立为仓库：https://github.com/chendouzi111/moviepilot-relay-gateway
 
-把 `gateway/` 上传到服务器 `/opt/relay-gateway`：
-
-```bash
-/opt/relay-gateway/
-├─ app.py
-├─ requirements.txt
-├─ Dockerfile
-├─ docker-compose.yml
-├─ nginx-relay.conf
-└─ .env
-```
-
-`.env`（权限 600）：
-
-```dotenv
-RELAY_WX_APPID=wx你的小程序AppID
-RELAY_WX_SECRET=你的小程序AppSecret
-RELAY_WX_TEMPLATE_ID=你的订阅消息模板ID
-RELAY_WX_STATE=trial
-```
-
-`RELAY_WX_STATE`：跳转小程序版本，体验版填 `trial`，正式版发布后改成 `formal`。
-
-### 启动容器
-
-方式 A（本地构建，当前线上使用）：
-
-```bash
-cd /opt/relay-gateway
-docker compose up -d --build
-docker ps --filter name=relay-gateway
-```
-
-方式 B（直接拉取 GitHub Actions 发布的预构建镜像）：
-
-```bash
-docker pull ghcr.io/chendouzi111/relay-gateway:latest
-# 把 docker-compose.yml 中 build: . 替换为：
-#   image: ghcr.io/chendouzi111/relay-gateway:latest
-docker compose up -d
-```
-
-容器监听 `127.0.0.1:18787`，SQLite 数据在 `/opt/relay-gateway/data/relay.db`。
-
-### Nginx + HTTPS
-
-参考 `gateway/nginx-relay.conf`：
-
-- `/api/relay/connector/ws`：WebSocket Upgrade，`proxy_read_timeout 3600s`
-- `/api/relay/rpc/`：关闭 `proxy_buffering`、`proxy_request_buffering`、`gzip`，`proxy_read_timeout 3600s`
-- `/api/relay/`：普通反代
-- `/`：返回 404
-
-配置 HTTPS 证书（Let's Encrypt / acme.sh / 宝塔均可），然后：
-
-```bash
-nginx -t && nginx -s reload
-curl https://relay.example.com/api/relay/healthz
-# {"ok":true,"sites_online":0}  （NAS 插件连上后 sites_online 变为 1）
-```
+提供两套部署方式（Docker Compose 推荐；本地 venv + systemd 脚本），安装、配置、Nginx 反代与卸载说明见该仓库 `README.md` 与 `docs/install.md`。
 
 ## 2. 安装 AgentTrustRelay 插件（NAS）
 

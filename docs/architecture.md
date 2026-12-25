@@ -21,7 +21,7 @@ plugins.v3/agenttrustrelay/
 
 其他目录：
 
-- `gateway/`：单机/标准版使用的 Relay Gateway 独立部署源码（Docker/nginx）。
+- Relay Gateway 独立部署仓库：https://github.com/chendouzi111/moviepilot-relay-gateway （Docker Compose 推荐 / 本地安装脚本）。
 - `scripts/`：宿主机 IPv6 上报脚本等运维辅助脚本。
 - `docs/`：安装、使用、接口、架构、版本文档。
 
