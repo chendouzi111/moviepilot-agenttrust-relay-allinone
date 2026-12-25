@@ -1,3 +1,7 @@
+## 2026-12-26 — v2.11.2
+
+- 修复网关管理页保存 Hub Secret 时重复加密（`enc_secret` + `setting_set(encrypted=True)`）导致保存后 Hub 仍未就绪的问题；现在保存即生效。
+
 ## 2026-12-26 — v2.11.1
 
 - 修复内嵌网关读取 `hub_gateway_secret_enc` 时 `setting_get` 已解密又被 `dec_secret` 二次解密，导致 Hub 一直显示未配置/未就绪的问题。
