@@ -23,14 +23,14 @@
 | 微信直连标准版 | `AgentTrust` / MP小程序直连版 | 小程序直连 MoviePilot | 否 | 否 |
 | 微信直连网关版 | `AgentTrustGateway` / MP小程序直连版 | 小程序直连 MoviePilot + ESA 边缘网关 | 否 | 可选（开关，默认关） |
 
-当前版本：**2.7.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
+当前版本：**2.8.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
 
 ## 安装教程
 
 ### 方式 A：插件市场索引（推荐）
 
 1. 在 MoviePilot 插件市场添加索引仓库：`https://github.com/chendouzi111/MoviePilot-Plugins`。
-2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.7.0。
+2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.8.0。
 3. 插件依赖会在安装/启动时自动处理；插件内置依赖在 `plugins.v3/agenttrustrelay/vendor/` 和 `deps/` 中，无需额外安装第三方插件。
 
 ### 方式 B：直接本仓库安装
@@ -60,7 +60,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
 | `wx_appid/wx_appsecret/wx_template_id/public_base_url` | 空 | 仅内嵌网关开启时显示；覆盖内置网关的小程序配置，留空使用部署默认配置 |
 | `hub_enabled/hub_url/hub_gateway_id/hub_gateway_secret` | 关 | 仅内嵌网关开启时显示；Hub 随网关服务一起开关 |
-| `trusted_users` | [] | 可使用智能体的普通用户；管理员默认可用 |
+| 智能助手权限 | — | 统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制 |
 
 > 安全提示：不要将真实 AccessKey、AppSecret、域名、模板 ID 提交到公开仓库；插件页面与配置只保存在你的 MoviePilot 中。
 

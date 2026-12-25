@@ -27,7 +27,7 @@ curl -X GET "http://127.0.0.1:3000/api/v1/plugin/install/AgentTrustRelay?force=t
 - `enabled: true`
 - `gateway_url: relay.example.com  # 只填域名即可，自动识别独立网关/插件版网关`
 - `site_name: 我家的 NAS`
-- `trusted_users`：可使用智能体的普通用户
+- 智能助手权限：统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制
 - 微信推送相关的小程序 AppID / AppSecret / 模板 ID / Gateway 公开地址不在插件里配置；默认由 Gateway 的 `.env` 提供，可在管理页填写覆盖（不区分跳转版本）
 
 5. 验证：
