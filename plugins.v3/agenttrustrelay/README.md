@@ -8,4 +8,6 @@ MoviePilot v3 插件：内置 Relay Gateway（可开关）+ 可选阿里云 ESA 
 - `esa_enabled`（默认关）：关闭时不显示任何 ESA 字段/证书卡片，不注册 ESA 同步服务；开启后显示阿里云 AccessKey、DDNS/回源域名、IPv6 文件、证书续签等配置。
 - Hub 配置仅在内嵌网关开启时显示并生效；已移除旧 openid 数据迁移功能。
 
+站点签到使用内置独立签到核心（`deps/ptsignin_core`），无需安装/配置 PTSiteSignIn 等第三方插件；自动签到全部启用站点。
+
 详细安装/使用/接口/架构/版本文档见仓库根目录 `README.md` 与 `docs/`。

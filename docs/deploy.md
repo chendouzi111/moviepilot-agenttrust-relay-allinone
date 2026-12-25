@@ -113,20 +113,19 @@ curl "http://127.0.0.1:3000/api/v1/plugin/AgentTrustRelay/relay/status" \
 3. 核对弹窗中的安全码与插件页一致 → 确认绑定。
 4. 选择 NAS → 用 MoviePilot 账号登录。
 
-## 4. 停用旧插件（可选）
+## 4. 内置站点能力（无需第三方插件）
 
-公共版只需要 `AgentTrustRelay`。以下插件可以停用：
+公共版只需要 AgentTrustRelay（互联网关版）或 AgentTrustRelayStd（基础版）中的一个即可。站点签到核心与保号规则已内置在插件 `deps/` 中：
 
-- `AgentTrust`（智能体授信）
-- `PTSiteSignIn`（PT 站点签到）
-- `PTDepilerMp`（PT 站点保号状态）
+- 签到：`deps/ptsignin_core/`，自动遍历所有启用的 MoviePilot 站点；HTTP 优先，遇到安全验证时尝试本机 Playwright；结果写入 `/config/<插件ID小写>-signin-result.json`。
+- 保号：`deps/ptdepiler_rules/`，内置 PT 站点保号规则；若已加载 `PTDepilerMp` 实例则优先复用其规则/快照，否则自给计算。
 
-> 注意：`PTDepilerMp` 的 `get_state()` 恒返回 True，仅改配置 `enabled=false` 不会真正停用，需要在插件管理里停用插件实例。
+不需要安装 `PTSiteSignIn` / `PTDepilerMp`；此前安装的 `AgentTrust`（旧直连版）与它们可以停用，不影响本插件签到/保号。
 
 ## 5. 常见问题
 
 - **插件页不显示二维码**：确认 `connected=true`；首次配对需要连接器在线。
 - **Gateway 返回 502/504**：检查 NAS 连接器是否在线（`/api/relay/healthz` 的 `sites_online`）。
 - **推送失败**：检查 AppID/AppSecret/模板 ID、用户是否授权订阅消息、剩余额度。
-- **保号/签到接口报错**：确认插件版本 ≥ 1.0.0；保号规则已内置，签到会本地构造 `PTSiteSignIn` 实例执行。
+- **保号/签到接口报错**：确认插件已更新到最新版本；保号规则与签到核心均已内置，不需要安装 `PTSiteSignIn` / `PTDepilerMp`。若站点返回安全验证页，需站点侧放行或本机 Playwright。
 - **插件重载提示「插件变更正忙」**：本地插件同步需要几秒，稍后重试即可。

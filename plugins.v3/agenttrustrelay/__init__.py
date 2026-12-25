@@ -79,7 +79,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.4.0"
+    plugin_version = "2.5.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -391,18 +391,19 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         if len(parts) != 5:
             return
         try:
-            minute, hour, dom, month = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+            minute, hour = int(parts[0]), int(parts[1])
         except ValueError:
             return
+        dom, month = parts[2], parts[3]
         now = datetime.now()
         today = now.strftime("%Y-%m-%d")
         if self._auto_signin_date and today != self._auto_signin_date:
             return
         if now.minute != minute or now.hour != hour:
             return
-        if dom != "*" and dom != now.day:
+        if dom != "*" and dom != str(now.day):
             return
-        if month != "*" and month != now.month:
+        if month != "*" and month != str(now.month):
             return
         key = today + " " + now.strftime("%H:%M")
         if self.get_data("auto_signin_last") == key:
