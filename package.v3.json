@@ -1,7 +1,7 @@
 {
   "AgentTrustRelay": {
     "name": "微信互联网关版",
-    "description": "网关版：插件内置 Relay Gateway（可开关）、阿里云 ESA/DDNS 自动配置与免费 SSL（可开关，默认关闭）；同时提供授信/通知/微信推送/站点/插件/系统管理等全部小程序能力。",
+    "description": "微信互联网关版：内置 Relay Gateway（可开关）+ 可选 ESA 自动配置/证书 + 全部小程序能力；内置独立签到引擎与定时自动签到，不依赖第三方插件。",
     "labels": "工具,微信,中转",
     "version": "2.5.0",
     "icon": "agenttrustrelay.png",
