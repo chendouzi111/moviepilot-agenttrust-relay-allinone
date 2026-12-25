@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.1"
+    plugin_version = "2.10.2"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -445,7 +445,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "kwargs": {},
                     }
                 )
-            if self._enabled and self._esa_enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain):
+            if self._enabled and self._esa_enabled:
                 services.append(
                     {
                         "id": "AgentTrustRelay.EsaSync",
@@ -873,8 +873,8 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             logger.error(f"微信互联网关版：卸载清理证书检查失败：{error}")
 
     def esa_sync_tick(self) -> None:
-        """定时双通道获取 IPv6（测速站 10 分钟一次、宿主文件回退），确认稳定后同步 ESA。"""
-        if not (self._enabled and self._esa_enabled and self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain)):
+        """定时双线路获取 IPv6（测速站优先、IPv6 文件回退）；启用 ESA 后即使未填阿里云密钥也先自动检测并展示地址，配置完整后再同步 ESA。"""
+        if not (self._enabled and self._esa_enabled):
             return
         state = self.get_data("esa_state") or {}
         if not isinstance(state, dict):
@@ -885,9 +885,22 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         ipv6, source, note = self._detect_ipv6(state, now)
         if not ipv6:
             error_text = note or "未获取到 IPv6"
-            if state.get("error") != error_text:
+            if state.get("error") != error_text or state.get("ipv6_source") != source:
                 new_state = dict(state)
-                new_state.update({"error": error_text, "last_attempt": now})
+                new_state.update({"error": error_text, "last_attempt": now, "ipv6_source": source})
+                self.save_data("esa_state", new_state)
+            return
+        if not (self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain)):
+            # 未填阿里云密钥/网关访问域名时只更新 IPv6 检测结果，供插件页 IPv6 卡片显示
+            new_state = dict(state)
+            new_state.update({
+                "ipv6": ipv6,
+                "ipv6_source": source,
+                "detect_note": note,
+                "last_attempt": now,
+                "error": "",
+            })
+            if state.get("ipv6") != ipv6 or state.get("ipv6_source") != source or state.get("last_attempt") != now:
                 self.save_data("esa_state", new_state)
             return
         try:
