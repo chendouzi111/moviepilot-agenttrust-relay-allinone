@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.9.0"
+    plugin_version = "2.10.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -196,8 +196,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         self._hub_gateway_secret = str(config.get("hub_gateway_secret") or "").strip()
         self._aliyun_ak = str(config.get("aliyun_access_key_id") or "").strip()
         self._aliyun_sk = str(config.get("aliyun_access_key_secret") or "").strip()
-        self._ddns_domain = str(config.get("ddns_domain") or "").strip().lower()
-        self._origin_domain = str(config.get("origin_domain") or "").strip().lower()
+        # 表单只填一个「网关访问域名」；实际 AAAA 回源子域名自动派生，不再让用户填两个域名
+        gateway_domain = str(config.get("gateway_domain") or config.get("origin_domain") or config.get("ddns_domain") or "").strip().lower().strip(".")
+        self._origin_domain = gateway_domain
+        self._ddns_domain = self._derive_ddns_domain(gateway_domain)
         try:
             self._origin_port = int(config.get("origin_port") or 3000)
         except (TypeError, ValueError):
@@ -212,7 +214,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except (TypeError, ValueError):
             self._ssl_renew_days = 30
         self._cert_dir = str(config.get("cert_dir") or "/config/relay-allinone/certs").strip() or "/config/relay-allinone/certs"
-        self._public_base_url = str(config.get("public_base_url") or "").strip().rstrip("/")
+        self._public_base_url = (
+            f"https://{gateway_domain}/api/v1/plugin/{self.__class__.__name__}"
+            if gateway_domain
+            else str(config.get("public_base_url") or "").strip().rstrip("/")
+        )
         self.init_trust_config(config)
         self._prepare_identity()
         # 内嵌网关开启时自动使用本插件服务地址；关闭时与标准版一致，自由填写并自动识别网关
@@ -474,6 +480,18 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         return services
 
     # ------------------------------------------------------------------ all-in-one embedded gateway
+    @staticmethod
+    def _derive_ddns_domain(domain: str) -> str:
+        """由「网关访问域名」自动派生 ESA 回源用的隐藏子域名（如 gw.example.com -> gw-origin.example.com）。"""
+        value = str(domain or "").strip().lower().strip(".")
+        if not value:
+            return ""
+        labels = value.split(".")
+        if len(labels) >= 3:
+            first = f"{labels[0][:55]}-origin"
+            return first + "." + ".".join(labels[1:])
+        return "origin." + value
+
     def _hub_config_ready(self) -> bool:
         """内置网关是否已配置 Hub 连接（小程序信息只在 Hub 保存）。"""
         return bool(self._hub_url and self._hub_gateway_id and self._hub_gateway_secret)
@@ -1256,124 +1274,132 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     # ------------------------------------------------------------------ UI
     def get_form(self) -> Tuple[Optional[List[dict]], Dict[str, Any]]:
-        """返回全能版插件配置表单（ESA / 内嵌网关按开关条件显示）。"""
-        def field(model, label, placeholder="", field_type="text", hint=None):
+        """返回全能版插件配置表单：开关切换后即时显示/隐藏对应配置，无需保存后重开。"""
+        def field(model, label, placeholder="", field_type="text", hint=None, show=None):
             props = {"model": model, "label": label, "placeholder": placeholder, "type": field_type}
             if hint:
                 props["hint"] = hint
                 props["persistent-hint"] = True
-            return {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [{"component": "VTextField", "props": props}]}
+            if show:
+                props["show"] = show
+            return {"component": "VCol", "props": {"cols": 12, "md": 6, **({"show": show} if show else {})}, "content": [{"component": "VTextField", "props": props}]}
 
-        def switch(model, label, hint):
+        def switch(model, label, hint, show=None):
+            props = {"model": model, "label": label, "hint": hint, "persistent-hint": True}
+            if show:
+                props["show"] = show
             return {
                 "component": "VCol",
-                "props": {"cols": 12, "md": 6},
+                "props": {"cols": 12, "md": 6, **({"show": show} if show else {})},
                 "content": [{
                     "component": "VSwitch",
-                    "props": {"model": model, "label": label, "hint": hint, "persistent-hint": True},
+                    "props": props,
                 }],
             }
 
         builtin_ws = f"ws://127.0.0.1:{self._gw_port}/api/relay/connector/ws"
         main_fields = [
             switch("enabled", "启用插件", "启用后按下方开关运行内嵌网关/外部网关与微信能力"),
-            switch("gateway_enabled", "启用内嵌网关服务", "开启后插件自动启动内置 Relay Gateway，网关服务地址自动使用本插件服务地址；关闭时与微信互联标准版一致，可自由填写外部网关"),
+            switch("gateway_enabled", "启用内嵌网关服务", "打开后立即显示内置网关与 Hub 配置；关闭后立即显示外部网关地址，无需保存后重开"),
             field("site_name", "站点显示名称", "我家的 NAS"),
         ]
-        if self._gateway_enabled:
-            main_fields.append({
-                "component": "VCol",
-                "props": {"cols": 12, "md": 6},
-                "content": [{
-                    "component": "VTextField",
-                    "props": {
-                        "model": "gateway_url",
-                        "label": "网关服务地址（自动）",
-                        "placeholder": builtin_ws,
-                        "disabled": True,
-                        "hint": "内嵌网关已开启，自动填写为本插件内置网关服务地址",
-                        "persistent-hint": True,
-                    },
-                }],
-            })
-        else:
-            main_fields.append(field("gateway_url", "网关域名/地址", "relay.example.com", hint="只填域名即可，自动识别独立网关或插件版网关（与标准版一致）"))
+        main_fields.append({
+            "component": "VCol",
+            "props": {"cols": 12, "md": 6, "show": "gateway_enabled"},
+            "content": [{
+                "component": "VTextField",
+                "props": {
+                    "model": "gateway_url",
+                    "label": "网关服务地址（自动）",
+                    "placeholder": builtin_ws,
+                    "disabled": True,
+                    "hint": "内嵌网关已开启，自动填写为本插件内置网关服务地址",
+                    "persistent-hint": True,
+                    "show": "gateway_enabled",
+                },
+            }],
+        })
+        main_fields.append(field("gateway_url", "网关域名/地址", "relay.example.com", "text", "只填域名即可，自动识别独立网关或插件版网关（与标准版一致）", show="!gateway_enabled"))
+        main_fields.append(field("gateway_domain", "网关访问域名", "relay.example.com", "text", "小程序访问内置网关使用的域名；绑定二维码、ESA 回源与证书统一使用这个域名（只需填一个）", show="gateway_enabled || esa_enabled"))
         main_fields.extend([
             switch("auto_signin_enabled", "定时自动站点签到", "开启后按下面日期时间自动执行站点签到"),
             field("auto_signin_date", "自动签到日期（留空=每天）", "", "date", "留空表示每天执行；选择日期后仅在当天执行一次"),
             field("auto_signin_time", "自动签到时间", "08:00", "time", "保存后自动转换为 cron 表达式执行"),
-            switch("esa_enabled", "启用 ESA 自动配置（默认关闭）", "开启后显示阿里云 AccessKey、DDNS/回源域名、回源端口、自动 SSL 证书等配置；关闭时不显示且不运行任何 ESA 功能"),
         ])
 
         content: List[dict] = [{"component": "VRow", "content": main_fields}]
 
-        if self._gateway_enabled:
-            content.append({
-                "component": "VAlert",
-                "props": {
-                    "type": "info",
-                    "variant": "tonal",
-                    "text": "内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器服务；小程序 AppID、AppSecret、订阅消息模板 ID 统一在中心服务 Hub 配置，插件内不再填写，也不保存小程序密钥。",
-                },
-            })
-            content.append({
-                "component": "VRow",
-                "content": [
-                    field("public_base_url", "内置网关公开地址（选填）", f"https://mp.example.com/api/v1/plugin/{self.__class__.__name__}", "text", "用于生成绑定二维码；留空自动使用回源域名，不是小程序 AppID"),
-                    field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）；小程序 AppID/密钥/模板在 Hub 管理页配置"),
-                    field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得"),
-                    field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password"),
-                ],
-            })
-        else:
-            content.append({
-                "component": "VAlert",
-                "props": {
-                    "type": "info",
-                    "variant": "tonal",
-                    "text": "内嵌网关服务已关闭：插件按标准版方式连接外部网关，网关地址可自由填写，不显示内嵌网关与 Hub 配置。",
-                },
-            })
+        content.append({
+            "component": "VAlert",
+            "props": {
+                "type": "info",
+                "variant": "tonal",
+                "show": "gateway_enabled",
+                "text": "内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器服务；小程序 AppID、AppSecret、订阅消息模板 ID 统一在中心服务 Hub 配置，插件与内置网关都不保存小程序密钥。",
+            },
+        })
+        content.append({
+            "component": "VRow",
+            "props": {"show": "gateway_enabled"},
+            "content": [
+                field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）；小程序 AppID/密钥/模板在 Hub 管理页配置", show="gateway_enabled"),
+                field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得", show="gateway_enabled"),
+                field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password", show="gateway_enabled"),
+            ],
+        })
+        content.append({
+            "component": "VAlert",
+            "props": {
+                "type": "info",
+                "variant": "tonal",
+                "show": "!gateway_enabled",
+                "text": "内嵌网关服务已关闭：插件按标准版方式连接外部网关，在上方填写外部网关域名即可；Hub 与 ESA 配置不生效。",
+            },
+        })
 
-        if self._esa_enabled:
-            content.append({
-                "component": "VRow",
-                "content": [
-                    field("aliyun_access_key_id", "阿里云 AccessKey ID", "LTAI..."),
-                    field("aliyun_access_key_secret", "阿里云 AccessKey Secret", "填写后自动配置 ESA/DDNS", "password"),
-                    field("ddns_domain", "DDNS 域名", "nas.example.com"),
-                    field("origin_domain", "回源/小程序访问域名", "mp.example.com"),
-                    field("origin_port", "回源端口", "3000", hint="MoviePilot 对外端口，默认 3000"),
-                    field("ipv6_file", "宿主 IPv6 文件（回退）", "/config/relay-allinone-host-ipv6.txt", "text", "优先容器内每 10 分钟从测速站获取当前出口 IPv6；测速站失败时才读取此文件"),
-                    field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）"),
-                    switch("ssl_auto_enabled", "自动申请 / 自动续签免费 SSL 证书", "配置阿里云密钥、DDNS 域名、回源域名后，自动创建 ESA 解析/回源并申请 Let's Encrypt 免费证书"),
-                ],
-            })
-            content.append({
-                "component": "VAlert",
-                "props": {
-                    "type": "info",
-                    "variant": "tonal",
-                    "text": "ESA 自动配置：保存阿里云 AccessKey ID/Secret、DDNS 域名和回源域名后，插件会自动维护 AAAA 解析、CNAME 接入所需的阿里云 DNS CNAME 与回源规则，并自动申请免费 SSL 证书。IPv6 采用双通道：优先容器内每 10 分钟从测速站获取当前出口 IPv6，失败时回退宿主 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才切换，过滤临时地址轮换。证书公钥保存到本地 /config/relay-allinone/certs，私钥由阿里云 ESA 托管；插件卸载时会自动删除本地证书。",
-                },
-            })
+        # ESA 开关紧挨 ESA 配置：打开后立即显示下方全部 ESA 字段，无需保存后重开
+        content.append({
+            "component": "VRow",
+            "content": [
+                switch("esa_enabled", "启用 ESA 自动配置（默认关闭）", "打开后立即显示阿里云 AccessKey、网关访问域名、回源端口、自动 SSL 证书等配置；关闭后隐藏且不运行任何 ESA 功能"),
+            ],
+        })
+        content.append({
+            "component": "VRow",
+            "props": {"show": "esa_enabled"},
+            "content": [
+                {"component": "VCol", "props": {"cols": 12, "md": 6, "show": "esa_enabled"}, "content": [{"component": "VTextField", "props": {"model": "aliyun_access_key_id", "label": "阿里云 AccessKey ID", "placeholder": "LTAI...", "type": "text", "show": "esa_enabled"}}]},
+                {"component": "VCol", "props": {"cols": 12, "md": 6, "show": "esa_enabled"}, "content": [{"component": "VTextField", "props": {"model": "aliyun_access_key_secret", "label": "阿里云 AccessKey Secret", "placeholder": "填写后自动配置 ESA/DDNS", "type": "password", "show": "esa_enabled"}}]},
+                field("origin_port", "回源端口", "3000", "text", "MoviePilot 对外端口，默认 3000；访问域名统一使用上方「网关访问域名」", show="esa_enabled"),
+                field("ipv6_file", "线路二 IPv6 文件", "/config/relay-allinone-host-ipv6.txt", "text", "线路一（容器内测速站）失败时才读取此文件作为回退；默认路径一般不用改", show="esa_enabled"),
+                field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）", show="esa_enabled"),
+                switch("ssl_auto_enabled", "自动申请 / 自动续签免费 SSL 证书", "使用上方「网关访问域名」自动创建 ESA 解析/回源并申请免费证书", show="esa_enabled"),
+            ],
+        })
+        content.append({
+            "component": "VAlert",
+            "props": {
+                "type": "info",
+                "variant": "tonal",
+                "show": "esa_enabled",
+                "text": "ESA 自动配置：只需填写阿里云 AccessKey ID/Secret 和上方「网关访问域名」。插件会自动派生隐藏回源子域名并维护 AAAA/CNAME 解析、回源规则，同时为该访问域名申请免费 SSL 证书。IPv6 采用双线路：线路一优先容器内每 10 分钟从测速站获取当前出口 IPv6，失败时回退线路二（IPv6 文件）；当前地址与实际使用的线路会显示在插件页 IPv6 卡片中。新地址需连续两次观察一致（≥10 分钟）才切换，过滤临时地址轮换。证书公钥保存到本地 /config/relay-allinone/certs，私钥由阿里云 ESA 托管；插件卸载时会自动删除本地证书。",
+            },
+        })
 
         form = [{"component": "VForm", "content": content}] + self.get_trust_form_fields()
         defaults = {
             "enabled": False,
             "gateway_enabled": True,
             "gateway_url": builtin_ws if self._gateway_enabled else (self._gateway_input or self._gateway_url),
+            "gateway_domain": self._origin_domain,
             "site_name": "我家的 NAS",
             "esa_enabled": False,
             "aliyun_access_key_id": "",
             "aliyun_access_key_secret": "",
-            "ddns_domain": "",
-            "origin_domain": "",
             "origin_port": 3000,
             "ipv6_file": "/config/relay-allinone-host-ipv6.txt",
             "ssl_auto_enabled": True,
             "ssl_renew_days": 30,
-            "public_base_url": "",
             "auto_signin_enabled": False,
             "auto_signin_date": "",
             "auto_signin_time": "08:00",
@@ -1389,7 +1415,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         record = self.get_data("ssl_cert") or {}
         if not isinstance(record, dict):
             record = {}
-        configured = bool(self._aliyun_ak and self._aliyun_sk and (self._ddns_domain or self._origin_domain))
+        configured = bool(self._aliyun_ak and self._aliyun_sk and (self._origin_domain or self._ddns_domain))
         self._page_nonce = secrets.token_urlsafe(16)
         nonce_json = json.dumps(self._page_nonce)
         days = record.get("days_left")
@@ -1400,7 +1426,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         last_error = str(record.get("last_error") or "")
         if not configured:
             badge, badge_color = "未配置", "#6b7280"
-            summary = "填写阿里云 AccessKey、DDNS 域名和回源域名后，将自动申请免费 SSL 证书。"
+            summary = "填写阿里云 AccessKey 和网关访问域名后，将自动申请免费 SSL 证书。"
         elif record.get("cert_id"):
             if days_num is not None and days_num <= 0:
                 badge, badge_color = "已过期", "#dc2626"
@@ -1470,6 +1496,67 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         )
         return {"component": "div", "html": card}
 
+    def _ipv6_page_component(self) -> Dict[str, Any]:
+        """插件页显示当前使用的 IPv6、来源线路，以及两条线路各自获取到的地址。"""
+        state = self.get_data("esa_state") or {}
+        probe = self.get_data("ipv6_probe_state") or {}
+        if not isinstance(state, dict):
+            state = {}
+        if not isinstance(probe, dict):
+            probe = {}
+        current = self._valid_global_ipv6(state.get("ipv6") or probe.get("confirmed") or "")
+        source = str(state.get("ipv6_source") or probe.get("last_source") or "none").strip().lower()
+        source_labels = {
+            "speedtest": "线路一（容器内测速站）",
+            "file": "线路二（IPv6 文件）",
+            "none": "未获取",
+        }
+        source_label = source_labels.get(source, "未知")
+        badge_color = {"speedtest": "#2563eb", "file": "#d97706", "none": "#6b7280"}.get(source, "#6b7280")
+        badge = {"speedtest": "线路一", "file": "线路二", "none": "未获取"}.get(source, "未知")
+        line1_ip = self._valid_global_ipv6(probe.get("last_ip") or "")
+        line1_error = str(probe.get("last_error") or "").strip()
+        line1_text = line1_ip or ("失败：" + line1_error if line1_error else "尚未探测")
+        line2_ip = self._read_ipv6()
+        line2_text = line2_ip or f"未读取到（{self._ipv6_file}）"
+        pending = self._valid_global_ipv6(probe.get("pending_ipv6") or "")
+        pending_since = float(probe.get("pending_since") or 0)
+        pending_text = ""
+        if pending and pending != current:
+            pending_text = f"待稳定确认：{pending}" + (f"（已观察 {max(0, int(time.time() - pending_since))} 秒）" if pending_since else "")
+        ts = state.get("last_ok") or state.get("last_attempt") or probe.get("last_probe")
+        try:
+            last_text = datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+        except Exception:
+            last_text = "-"
+        rows = [
+            ("当前使用地址", current or "尚未获取到 IPv6"),
+            ("获取线路", source_label),
+            ("线路一（测速站）", line1_text),
+            ("线路二（IPv6 文件）", line2_text),
+            ("最近检测时间", last_text),
+        ]
+        if pending_text:
+            rows.append(("新地址状态", pending_text))
+        last_error = str(state.get("error") or "").strip()
+        if last_error:
+            rows.append(("最近同步错误", last_error))
+        rows_html = "".join(
+            f'<div style="display:flex;gap:10px;padding:5px 0;border-bottom:1px dashed rgba(120,100,180,.16);font-size:12px;">'
+            f'<div style="width:112px;color:#6b7280;flex-shrink:0;">{html.escape(k)}</div>'
+            f'<div style="color:#1f2937;word-break:break-all;">{html.escape(str(v))}</div></div>'
+            for k, v in rows
+        )
+        card = (
+            '<div style="margin:10px 0 6px;border:1px solid #dbeafe;border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 4px 16px rgba(37,99,235,.08);">'
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;background:linear-gradient(135deg,#eff6ff,#f5f0ff);">'
+            '<div><div style="font-size:15px;font-weight:800;color:#1e3a8a;">🌐 IPv6 地址（双线路）</div>'
+            '<div style="margin-top:2px;font-size:11px;color:#6b7280;">当前地址及获取线路（线路一优先，失败自动走线路二）</div></div>'
+            f'<div style="flex-shrink:0;padding:5px 11px;border-radius:999px;background:{badge_color}18;color:{badge_color};font-size:12px;font-weight:700;">{html.escape(badge)}</div></div>'
+            f'<div style="padding:10px 16px 12px;">{rows_html}</div></div>'
+        )
+        return {"component": "div", "html": card}
+
     def get_page(self) -> Optional[List[dict]]:
         if not self._enabled:
             return [
@@ -1490,6 +1577,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             }
         ]
         if self._esa_enabled:
+            comps.append(self._ipv6_page_component())
             comps.append(self._cert_page_component())
         if not status["connected"]:
             comps.append(

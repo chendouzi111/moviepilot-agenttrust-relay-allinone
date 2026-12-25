@@ -55,16 +55,16 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 
 ## 6. 启用 ESA 自动配置（可选）
 
-1. 打开「启用 ESA 自动配置」开关并保存，重新打开配置表单。
+1. 打开「启用 ESA 自动配置」开关，下方 ESA 字段会立即显示，填写后保存即可（无需保存后重开）。
 2. 填写：
    - 阿里云 AccessKey ID / Secret（建议使用最小权限 RAM 用户：ESA 与 Aliyun DNS 所需权限）；
-   - DDNS 域名（如 `nas.example.com`）、回源/小程序访问域名（如 `mp.example.com`）、回源端口（MoviePilot 端口，默认 3000）；
+   - 网关访问域名（如 `mp.example.com`）、回源端口（MoviePilot 端口，默认 3000）；回源子域名由插件自动派生，无需填写 DDNS 域名；
    - 宿主 IPv6 文件（默认 `/config/relay-allinone-host-ipv6.txt`）；
    - 自动申请/续签证书（默认开）与提前续签天数（默认 30 天）。
 3. 保存后插件每 60 秒检查：优先在容器内低频（最多每 10 分钟一次）访问测速站获取当前出口 IPv6，失败时回退读取宿主 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才确认切换（过滤临时/隐私地址轮换）。确认地址后首次同步会：
-   - 在 ESA 创建/更新 DDNS 域名与回源域名的 AAAA 记录；
+   - 在 ESA 创建/更新网关访问域名与自动派生回源子域名的 AAAA 记录；
    - 若 ESA 站点为 CNAME 接入（`AccessType=CNAME`），在阿里云 DNS（云解析）自动创建/更新 `CNAME <fqdn>.<CnameZone>`；
-   - 创建/更新回源规则（回源到 DDNS 域名:端口）；
+   - 创建/更新回源规则（回源到自动派生子域名:端口）；
    - 调用 ESA `ApplyCertificate` 申请 Let's Encrypt 免费证书，并保存证书公钥到本地 `/config/relay-allinone/certs/cert.pem` 与 `meta.json`。
 4. 宿主机 IPv6 回退文件（可选，测速站通道不可用时使用）：
 

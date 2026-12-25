@@ -49,14 +49,14 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | 配置项 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | 关 | 启用插件 |
-| `gateway_enabled` | 开 | 启用内嵌 Relay Gateway；开启时 `gateway_url` 自动使用本插件服务地址 |
+| `gateway_enabled` | 开 | 启用内嵌 Relay Gateway；开关即时显示/隐藏对应配置，无需保存重开；开启时 `gateway_url` 自动使用本插件服务地址 |
 | `gateway_url` | 自动 | 开启内嵌网关时为只读自动地址 `ws://127.0.0.1:18778/api/relay/connector/ws`；关闭时可自由填写外部网关域名/地址（与微信互联标准版一致） |
 | `site_name` | 我家的 NAS | 站点显示名称（唯一、非空） |
 | `auto_signin_enabled/date/time` | 关 | 定时自动站点签到 |
-| `esa_enabled` | **关** | ESA 自动配置总开关；关闭时隐藏全部 ESA 配置/页面内容且不运行 ESA 服务 |
+| `esa_enabled` | **关** | ESA 自动配置总开关（紧挨 ESA 配置）；打开即时显示 ESA 字段，关闭时隐藏且不运行 ESA 服务 |
 | `aliyun_access_key_id/secret` | 空 | 阿里云 AccessKey（仅 `esa_enabled=true` 时显示） |
-| `ddns_domain` / `origin_domain` / `origin_port` | 空 / 空 / 3000 | DDNS 域名、回源/小程序访问域名、MoviePilot 端口 |
-| `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 回退通道：测速站获取失败时读取的宿主机 IPv6 文件；主通道为容器内每 10 分钟查询测速站 |
+| `gateway_domain` / `origin_port` | 空 / 3000 | 网关访问域名（只需填一个，绑定二维码、ESA 回源与证书统一使用；回源子域名自动派生）、MoviePilot 端口 |
+| `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 线路二 IPv6 文件：线路一（容器内测速站）失败时读取；主通道为线路一 |
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
 | `public_base_url` | 空 | 仅内嵌网关开启时显示；内置网关公开地址，用于生成绑定二维码，留空自动使用回源域名 |
 | `hub_url/hub_gateway_id/hub_gateway_secret` | 空 | 仅内嵌网关开启时显示；内置网关固定通过 Hub 完成登录与订阅消息，小程序 AppID/AppSecret/模板 ID 只在 Hub 配置 |
