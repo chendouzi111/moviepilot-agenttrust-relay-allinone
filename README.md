@@ -10,7 +10,7 @@
 - **内嵌网关开关**：开启时自动使用本插件服务地址；关闭后可填写外部网关地址，行为与「微信互联标准版」一致。
 - **ESA 开关（默认关闭）**：关闭时不显示任何 ESA 配置/页面内容，也不运行 ESA 同步与证书服务；开启后才显示阿里云 AccessKey、DDNS/回源域名、证书等板块。
 - **ESA IPv6 双通道**：优先在容器内每 10 分钟从测速站获取当前出口 IPv6（Docker IPv6 NAT 后即宿主机公网地址），失败时回退读取宿主机 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才更新 ESA，过滤临时地址轮换。
-- **Hub 强制接入**：内嵌网关只做小程序到 MoviePilot 的中转、配对与连接器；Hub 是必须的中心服务，插件配置不再填写 Hub 或小程序信息。请在内嵌网关管理页配置 Hub 地址、Gateway ID、Gateway Secret，在 Hub 管理页配置小程序 AppID/AppSecret/模板 ID。
+- **Hub 强制接入**：内嵌网关只做小程序到 MoviePilot 的中转、配对与连接器；Hub 是必须的中心服务，插件配置不再填写 Hub 或小程序信息。请在插件页「打开网关管理页」配置 Hub 地址、Gateway ID、Gateway Secret（第一次进入需先设置管理员账号和密码），在 Hub 管理页配置小程序 AppID/AppSecret/模板 ID。
 - **内置独立站点能力**：内置独立签到核心（`deps/ptsignin_core`）与 PT 站点保号规则，自动签到全部启用站点，支持定时自动签到；不依赖 `PTSiteSignIn` / `PTDepilerMp` 等第三方插件。
 - 已移除「迁移网关旧 openid 数据」功能与配置项。
 
