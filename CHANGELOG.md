@@ -2,8 +2,8 @@
 
 ## 2026-12-24
 
-- 项目更名：`AgentTrustRelayStd` 微信互联基础版，`AgentTrustRelay` 微信互联网关版；配套小程序改名为「MP小程序公共版」。
-- 微信互联基础版：插件配置 `gateway_url` 只需填写网关域名，插件自动识别独立网关或插件版网关，并生成对应的 HTTP/WebSocket 地址。
+- 项目更名：`AgentTrustRelayStd` 微信互联标准版，`AgentTrustRelay` 微信互联网关版；配套小程序改名为「MP小程序公共版」。
+- 微信互联标准版：插件配置 `gateway_url` 只需填写网关域名，插件自动识别独立网关或插件版网关，并生成对应的 HTTP/WebSocket 地址。
 
 ## 2026-12-24
 

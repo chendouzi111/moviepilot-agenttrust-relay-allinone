@@ -53,7 +53,7 @@ plugins.v3/agenttrustrelay/
 MP小程序公共版 ──HTTPS(密文)──▶ 外部 Relay Gateway ◀──WSS 出站(密文)── 本插件连接器 ──▶ MP 3000
 ```
 
-此时插件行为与「微信互联基础版」一致；Hub 原本在外部网关上配置，插件内 Hub 配置不显示且不生效。
+此时插件行为与「微信互联标准版」一致；Hub 原本在外部网关上配置，插件内 Hub 配置不显示且不生效。
 
 ### 2.3 ESA 自动配置（可选，`esa_enabled=true`）
 

@@ -5,7 +5,7 @@
 | 版本 | 主要变化 |
 | --- | --- |
 | **v2.5.0（当前）** | 站点签到改为内置独立签到核心（`deps/ptsignin_core`），无需安装/配置第三方签到插件，自动签到所有启用站点；修复每日/通用 cron 计划判断 |
-| v2.4.0 | 移除 Hub 旧 openid 迁移功能；新增 ESA 自动配置开关（默认关闭，关闭时不显示任何 ESA 内容）；新增内嵌网关服务开关（开启自动使用本插件服务地址，关闭可自由填写外部网关地址，与微信互联基础版一致；Hub 随网关开关） |
+| v2.4.0 | 移除 Hub 旧 openid 迁移功能；新增 ESA 自动配置开关（默认关闭，关闭时不显示任何 ESA 内容）；新增内嵌网关服务开关（开启自动使用本插件服务地址，关闭可自由填写外部网关地址，与微信互联标准版一致；Hub 随网关开关） |
 | v2.3.2 | ESA CNAME 接入站点自动维护阿里云 DNS CNAME（DDNS/回源域名） |
 | v2.3.1 | 卸载时彻底删除本地证书文件与证书数据行（`del_data`） |
 | v2.3.0 | 自动申请/续签 ESA 免费 SSL 证书并保存公钥到本地；插件页证书状态卡片与手动续签；卸载清理证书 |
@@ -23,7 +23,7 @@
 
 ## 四版能力矩阵
 
-| 能力 | 微信互联基础版 `AgentTrustRelayStd` | 微信互联网关版 `AgentTrustRelay` | 微信直连标准版 `AgentTrust` | 微信直连网关版 `AgentTrustGateway` |
+| 能力 | 微信互联标准版 `AgentTrustRelayStd` | 微信互联网关版 `AgentTrustRelay` | 微信直连标准版 `AgentTrust` | 微信直连网关版 `AgentTrustGateway` |
 | --- | --- | --- | --- | --- |
 | 配套小程序 | MP小程序公共版 | MP小程序公共版 | MP小程序直连版 | MP小程序直连版 |
 | 小程序→MP 连接 | Relay Gateway 中转 | Relay Gateway（内嵌或外部） | 直连 MoviePilot | 直连 MoviePilot（可经 ESA 边缘） |

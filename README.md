@@ -4,10 +4,10 @@
 
 ## 一句话理解
 
-**微信互联网关版 = 微信互联基础版的全部能力 + 内嵌 Relay Gateway + 可选 ESA 边缘网关/自动证书。**
+**微信互联网关版 = 微信互联标准版的全部能力 + 内嵌 Relay Gateway + 可选 ESA 边缘网关/自动证书。**
 
 - 不需要单独部署公网 Gateway 服务器：插件自带 Relay Gateway（子进程，默认监听 `127.0.0.1:18778`）。
-- **内嵌网关开关**：开启时自动使用本插件服务地址；关闭后可填写外部网关地址，行为与「微信互联基础版」一致。
+- **内嵌网关开关**：开启时自动使用本插件服务地址；关闭后可填写外部网关地址，行为与「微信互联标准版」一致。
 - **ESA 开关（默认关闭）**：关闭时不显示任何 ESA 配置/页面内容，也不运行 ESA 同步与证书服务；开启后才显示阿里云 AccessKey、DDNS/回源域名、证书等板块。
 - **Hub 跟随网关服务**：关闭内嵌网关时 Hub 自动停用；开启内嵌网关时可配置 Hub（可选）。
 - **内置独立站点能力**：内置独立签到核心（`deps/ptsignin_core`）与 PT 站点保号规则，自动签到全部启用站点，支持定时自动签到；不依赖 `PTSiteSignIn` / `PTDepilerMp` 等第三方插件。
@@ -17,7 +17,7 @@
 
 | 项目 | 插件 ID / 小程序 | 连接方式 | 内嵌网关 | ESA 自动配置 |
 | --- | --- | --- | --- | --- |
-| 微信互联基础版 | `AgentTrustRelayStd` / MP小程序公共版 | 插件出站 WSS → 外部 Relay Gateway | 否 | 否 |
+| 微信互联标准版 | `AgentTrustRelayStd` / MP小程序公共版 | 插件出站 WSS → 外部 Relay Gateway | 否 | 否 |
 | **微信互联网关版（本仓库）** | `AgentTrustRelay` / MP小程序公共版 | 内嵌 Relay Gateway（或关闭开关后接外部网关） | 是（可开关） | 可选（开关，默认关） |
 | 微信直连标准版 | `AgentTrust` / MP小程序直连版 | 小程序直连 MoviePilot | 否 | 否 |
 | 微信直连网关版 | `AgentTrustGateway` / MP小程序直连版 | 小程序直连 MoviePilot + ESA 边缘网关 | 否 | 可选（开关，默认关） |
@@ -49,7 +49,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | --- | --- | --- |
 | `enabled` | 关 | 启用插件 |
 | `gateway_enabled` | 开 | 启用内嵌 Relay Gateway；开启时 `gateway_url` 自动使用本插件服务地址 |
-| `gateway_url` | 自动 | 开启内嵌网关时为只读自动地址 `ws://127.0.0.1:18778/api/relay/connector/ws`；关闭时可自由填写外部网关域名/地址（与微信互联基础版一致） |
+| `gateway_url` | 自动 | 开启内嵌网关时为只读自动地址 `ws://127.0.0.1:18778/api/relay/connector/ws`；关闭时可自由填写外部网关域名/地址（与微信互联标准版一致） |
 | `site_name` | 我家的 NAS | 站点显示名称（唯一、非空） |
 | `auto_signin_enabled/date/time` | 关 | 定时自动站点签到 |
 | `esa_enabled` | **关** | ESA 自动配置总开关；关闭时隐藏全部 ESA 配置/页面内容且不运行 ESA 服务 |
@@ -70,7 +70,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 3. 打开「MP小程序公共版」→「绑定 NAS」扫描二维码，核对本次安全码后确认绑定。
 4. 进入 NAS → 使用 MoviePilot 账号登录，即可使用授信/通知/微信订阅推送/站点状态/签到/保号/插件管理/系统状态等功能。
 5. 如需公网自建 ESA：打开 `esa_enabled` 并填写阿里云密钥、DDNS 域名、回源域名；插件会自动维护 AAAA 记录、Aliyun DNS CNAME、回源规则并申请/续签免费 SSL 证书（本地保存证书公钥 `cert.pem` 与 `meta.json`；ESA 不导出私钥）。
-6. 不用内嵌网关时关闭 `gateway_enabled`，按「微信互联基础版」填写外部网关域名即可；此时 Hub 与内置小程序配置区域不显示且不生效。
+6. 不用内嵌网关时关闭 `gateway_enabled`，按「微信互联标准版」填写外部网关域名即可；此时 Hub 与内置小程序配置区域不显示且不生效。
 
 完整使用说明：[docs/usage.md](docs/usage.md)。
 
