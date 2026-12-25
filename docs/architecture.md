@@ -58,7 +58,8 @@ MP小程序公共版 ──HTTPS(密文)──▶ 外部 Relay Gateway ◀──
 ### 2.3 ESA 自动配置（可选，`esa_enabled=true`）
 
 ```text
-宿主机 cron/脚本 ──写入──▶ /config/relay-allinone-host-ipv6.txt
+容器内测速站（最多每 10 分钟一次，主通道）──┐
+宿主机 cron/脚本 ──写入──▶ /config/relay-allinone-host-ipv6.txt ──▶ 回退通道
                                       │
                                       ▼
                           本插件 EsaSync 服务（60s）
@@ -87,5 +88,5 @@ MP小程序公共版 ──HTTPS(密文)──▶ 外部 Relay Gateway ◀──
 | 插件业务数据 | MoviePilot `plugindata` 表 | 站点身份、设备、绑定、`ssl_cert` 等 |
 | 内嵌网关数据库 | `/config/relay-allinone/relay.db` | 站点/成员/设备/设置/管理审计 |
 | 内嵌网关主密钥 | `/config/relay-allinone/master.key` | 加密 AppSecret 等敏感配置 |
-| 宿主 IPv6 文件 | `/config/relay-allinone-host-ipv6.txt` | 宿主机脚本写入的当前全局 IPv6 |
+| 宿主 IPv6 文件 | `/config/relay-allinone-host-ipv6.txt` | 回退通道：宿主机脚本写入的当前全局 IPv6；主通道为容器内每 10 分钟测速站获取并做 ≥10 分钟稳定确认 |
 | 证书目录 | `/config/relay-allinone/certs/` | 仅证书公钥 `cert.pem` 与 `meta.json`；卸载清理 |

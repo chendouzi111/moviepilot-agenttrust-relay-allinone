@@ -4,14 +4,14 @@
 
 - MoviePilot v3（`>=3.0.0`），Docker 部署在 NAS（如 fnOS）。
 - 若启用内嵌网关：无需公网服务器；若关闭内嵌网关使用外部网关，则需要一台可公网访问的 Relay Gateway（见配套仓库 `moviepilot-agenttrust-relay` 的 Gateway 部署说明）。
-- 若启用 ESA 自动配置：一个已完成 ICP 备案、已接入阿里云 ESA 的域名，及有 ESA/AliDNS 权限的阿里云 AccessKey；宿主机需有脚本把全局 IPv6 写入 `/config/relay-allinone-host-ipv6.txt`。
+- 若启用 ESA 自动配置：一个已完成 ICP 备案、已接入阿里云 ESA 的域名，及有 ESA/AliDNS 权限的阿里云 AccessKey；容器所在 Docker 网络启用 IPv6（方案一，容器内每 10 分钟访问测速站获取出口 IPv6）；也可用宿主机脚本写入 `/config/relay-allinone-host-ipv6.txt` 作为回退通道。
 
 ## 2. 通过 MoviePilot 插件市场安装（推荐）
 
 1. MoviePilot → 插件管理 → 插件市场源，添加或确认已有：
    `https://github.com/chendouzi111/MoviePilot-Plugins`
 2. 在插件市场搜索「微信互联网关版」或插件 ID `AgentTrustRelay`。
-3. 选择版本 `2.6.0` 安装；启用插件。
+3. 选择版本 `2.7.0` 安装；启用插件。
 4. 插件内嵌依赖（nacl、qrcode、PT 保号规则、独立签到核心 `deps/ptsignin_core`）已打包在插件目录，不需要额外安装 `PTDepilerMp`/`PTSiteSignIn` 等插件。
 
 ## 3. 从本仓库安装
@@ -60,23 +60,23 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
    - DDNS 域名（如 `nas.example.com`）、回源/小程序访问域名（如 `mp.example.com`）、回源端口（MoviePilot 端口，默认 3000）；
    - 宿主 IPv6 文件（默认 `/config/relay-allinone-host-ipv6.txt`）；
    - 自动申请/续签证书（默认开）与提前续签天数（默认 30 天）。
-3. 保存后插件每 60 秒检查宿主 IPv6；首次同步会：
+3. 保存后插件每 60 秒检查：优先在容器内低频（最多每 10 分钟一次）访问测速站获取当前出口 IPv6，失败时回退读取宿主 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才确认切换（过滤临时/隐私地址轮换）。确认地址后首次同步会：
    - 在 ESA 创建/更新 DDNS 域名与回源域名的 AAAA 记录；
    - 若 ESA 站点为 CNAME 接入（`AccessType=CNAME`），在阿里云 DNS（云解析）自动创建/更新 `CNAME <fqdn>.<CnameZone>`；
    - 创建/更新回源规则（回源到 DDNS 域名:端口）；
    - 调用 ESA `ApplyCertificate` 申请 Let's Encrypt 免费证书，并保存证书公钥到本地 `/config/relay-allinone/certs/cert.pem` 与 `meta.json`。
-4. 宿主机 IPv6 辅助脚本（若尚未运行）示例：
+4. 宿主机 IPv6 回退文件（可选，测速站通道不可用时使用）：
 
 ```cron
 # /etc/cron.d/relay-allinone-ipv6（示例：按实际网卡与路径调整）
 * * * * * root /usr/local/bin/relay-allinone-ipv6.sh
 ```
 
-脚本只需把当前全局 IPv6 写入 `/docker/moviepilot-v2/config/relay-allinone-host-ipv6.txt`（容器内路径 `/config/relay-allinone-host-ipv6.txt`）。
+回退脚本只需把当前全局 IPv6 写入 `/docker/moviepilot-v2/config/relay-allinone-host-ipv6.txt`（容器内路径 `/config/relay-allinone-host-ipv6.txt`）。若要启用测速站主通道，请给 MoviePilot 服务增加 `enable_ipv6: true` 的 Docker 网络（compose 示例见仓库 README / docs/usage.md）。
 
 ## 7. 安装后验证
 
-- 插件列表：`GET /api/v1/plugin/?state=installed&query=AgentTrustRelay` 显示版本 `2.6.0`。
+- 插件列表：`GET /api/v1/plugin/?state=installed&query=AgentTrustRelay` 显示版本 `2.7.0`。
 - 状态：`GET /api/v1/plugin/AgentTrustRelay/relay/status` 返回 `enabled=true`、`connected=true`。
 - 插件页二维码可生成；小程序扫码绑定成功。
 - 打开 ESA 开关时，插件页显示证书卡片；可点击「立即续签证书」手动触发。
@@ -85,3 +85,26 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 
 - MoviePilot 卸载普通插件会保留配置/插件数据；本插件在 `stop_service` 后延迟检查已安装列表，若确认卸载则删除本地 `/config/relay-allinone/certs` 证书目录及 `ssl_cert` 数据。
 - 如需彻底清理，可同时删除插件配置/数据并确认 MoviePilot 已移除 `AgentTrustRelay` 安装目录。
+
+## Docker IPv6 网络（测速站主通道，方案一）
+
+容器要访问 IPv6-only 测速站，需要给 MoviePilot 容器接入一个启用 IPv6 的 Docker 网络（默认 `gateway_mode_ipv6=nat`，容器出站自动 NAT 成宿主机当前公网 IPv6）。最小改动示例：
+
+```yaml
+services:
+  moviepilot:
+    networks:
+      default: {}
+      ipv6net: {}
+
+networks:
+  ipv6net:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:6d70:7669::/64
+          gateway: fd00:6d70:7669::1
+```
+
+修改后执行 `docker compose up -d` 会重建 `moviepilot` 容器（PostgreSQL/Redis 不受影响），启动后容器内应能访问 `http://test6.ustc.edu.cn/results/result.php`。插件最多每 10 分钟请求一次该地址，并对新地址做 ≥10 分钟稳定确认；未配置该网络时自动回退宿主 IPv6 文件。
+

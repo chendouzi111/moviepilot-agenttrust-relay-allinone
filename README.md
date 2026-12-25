@@ -9,6 +9,7 @@
 - 不需要单独部署公网 Gateway 服务器：插件自带 Relay Gateway（子进程，默认监听 `127.0.0.1:18778`）。
 - **内嵌网关开关**：开启时自动使用本插件服务地址；关闭后可填写外部网关地址，行为与「微信互联标准版」一致。
 - **ESA 开关（默认关闭）**：关闭时不显示任何 ESA 配置/页面内容，也不运行 ESA 同步与证书服务；开启后才显示阿里云 AccessKey、DDNS/回源域名、证书等板块。
+- **ESA IPv6 双通道**：优先在容器内每 10 分钟从测速站获取当前出口 IPv6（Docker IPv6 NAT 后即宿主机公网地址），失败时回退读取宿主机 IPv6 文件；新地址需连续两次观察一致（≥10 分钟）才更新 ESA，过滤临时地址轮换。
 - **Hub 跟随网关服务**：关闭内嵌网关时 Hub 自动停用；开启内嵌网关时可配置 Hub（可选）。
 - **内置独立站点能力**：内置独立签到核心（`deps/ptsignin_core`）与 PT 站点保号规则，自动签到全部启用站点，支持定时自动签到；不依赖 `PTSiteSignIn` / `PTDepilerMp` 等第三方插件。
 - 已移除「迁移网关旧 openid 数据」功能与配置项。
@@ -22,14 +23,14 @@
 | 微信直连标准版 | `AgentTrust` / MP小程序直连版 | 小程序直连 MoviePilot | 否 | 否 |
 | 微信直连网关版 | `AgentTrustGateway` / MP小程序直连版 | 小程序直连 MoviePilot + ESA 边缘网关 | 否 | 可选（开关，默认关） |
 
-当前版本：**2.6.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
+当前版本：**2.7.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
 
 ## 安装教程
 
 ### 方式 A：插件市场索引（推荐）
 
 1. 在 MoviePilot 插件市场添加索引仓库：`https://github.com/chendouzi111/MoviePilot-Plugins`。
-2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.6.0。
+2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.7.0。
 3. 插件依赖会在安装/启动时自动处理；插件内置依赖在 `plugins.v3/agenttrustrelay/vendor/` 和 `deps/` 中，无需额外安装第三方插件。
 
 ### 方式 B：直接本仓库安装
@@ -55,7 +56,7 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | `esa_enabled` | **关** | ESA 自动配置总开关；关闭时隐藏全部 ESA 配置/页面内容且不运行 ESA 服务 |
 | `aliyun_access_key_id/secret` | 空 | 阿里云 AccessKey（仅 `esa_enabled=true` 时显示） |
 | `ddns_domain` / `origin_domain` / `origin_port` | 空 / 空 / 3000 | DDNS 域名、回源/小程序访问域名、MoviePilot 端口 |
-| `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 宿主机 IPv6 文件 |
+| `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 回退通道：测速站获取失败时读取的宿主机 IPv6 文件；主通道为容器内每 10 分钟查询测速站 |
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
 | `wx_appid/wx_appsecret/wx_template_id/public_base_url` | 空 | 仅内嵌网关开启时显示；覆盖内置网关的小程序配置，留空使用部署默认配置 |
 | `hub_enabled/hub_url/hub_gateway_id/hub_gateway_secret` | 关 | 仅内嵌网关开启时显示；Hub 随网关服务一起开关 |
@@ -69,7 +70,8 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 2. 在插件页确认「内嵌网关连接：已连接」并生成绑定二维码。
 3. 打开「MP小程序公共版」→「绑定 NAS」扫描二维码，核对本次安全码后确认绑定。
 4. 进入 NAS → 使用 MoviePilot 账号登录，即可使用授信/通知/微信订阅推送/站点状态/签到/保号/插件管理/系统状态等功能。
-5. 如需公网自建 ESA：打开 `esa_enabled` 并填写阿里云密钥、DDNS 域名、回源域名；插件会自动维护 AAAA 记录、Aliyun DNS CNAME、回源规则并申请/续签免费 SSL 证书（本地保存证书公钥 `cert.pem` 与 `meta.json`；ESA 不导出私钥）。
+5. 如需公网自建 ESA：打开 `esa_enabled` 并填写阿里云密钥、DDNS 域名、回源域名；插件会通过双通道获取 IPv6，自动维护 AAAA 记录、Aliyun DNS CNAME、回源规则并申请/续签免费 SSL 证书（本地保存证书公钥 `cert.pem` 与 `meta.json`；ESA 不导出私钥）。
+6. 要让容器内测速站通道工作，需给 MoviePilot 容器接入一个 `enable_ipv6: true` 的 Docker 网络（默认 `gateway_mode_ipv6=nat`，容器出站由 Docker NAT 成宿主机 IPv6）；未启用时插件会自动回退宿主 IPv6 文件。
 6. 不用内嵌网关时关闭 `gateway_enabled`，按「微信互联标准版」填写外部网关域名即可；此时 Hub 与内置小程序配置区域不显示且不生效。
 
 完整使用说明：[docs/usage.md](docs/usage.md)。
