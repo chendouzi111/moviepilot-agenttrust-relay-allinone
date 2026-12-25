@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.0"
+    plugin_version = "2.10.1"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -1320,7 +1320,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             }],
         })
         main_fields.append(field("gateway_url", "网关域名/地址", "relay.example.com", "text", "只填域名即可，自动识别独立网关或插件版网关（与标准版一致）", show="!gateway_enabled"))
-        main_fields.append(field("gateway_domain", "网关访问域名", "relay.example.com", "text", "小程序访问内置网关使用的域名；绑定二维码、ESA 回源与证书统一使用这个域名（只需填一个）", show="gateway_enabled || esa_enabled"))
         main_fields.extend([
             switch("auto_signin_enabled", "定时自动站点签到", "开启后按下面日期时间自动执行站点签到"),
             field("auto_signin_date", "自动签到日期（留空=每天）", "", "date", "留空表示每天执行；选择日期后仅在当天执行一次"),
@@ -1366,11 +1365,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         })
         content.append({
             "component": "VRow",
-            "props": {"show": "esa_enabled"},
             "content": [
+                field("gateway_domain", "网关访问域名", "relay.example.com", "text", "ESA 回源/证书与绑定二维码统一使用这个域名（只需填一个）；回源子域名自动派生", show="gateway_enabled || esa_enabled"),
                 {"component": "VCol", "props": {"cols": 12, "md": 6, "show": "esa_enabled"}, "content": [{"component": "VTextField", "props": {"model": "aliyun_access_key_id", "label": "阿里云 AccessKey ID", "placeholder": "LTAI...", "type": "text", "show": "esa_enabled"}}]},
                 {"component": "VCol", "props": {"cols": 12, "md": 6, "show": "esa_enabled"}, "content": [{"component": "VTextField", "props": {"model": "aliyun_access_key_secret", "label": "阿里云 AccessKey Secret", "placeholder": "填写后自动配置 ESA/DDNS", "type": "password", "show": "esa_enabled"}}]},
-                field("origin_port", "回源端口", "3000", "text", "MoviePilot 对外端口，默认 3000；访问域名统一使用上方「网关访问域名」", show="esa_enabled"),
+                field("origin_port", "回源端口", "3000", "text", "MoviePilot 对外端口，默认 3000；访问域名统一使用「网关访问域名」", show="esa_enabled"),
                 field("ipv6_file", "线路二 IPv6 文件", "/config/relay-allinone-host-ipv6.txt", "text", "线路一（容器内测速站）失败时才读取此文件作为回退；默认路径一般不用改", show="esa_enabled"),
                 field("ssl_renew_days", "证书提前续签天数", "30", "number", "证书到期前多少天自动申请续签（1-90，建议 30）", show="esa_enabled"),
                 switch("ssl_auto_enabled", "自动申请 / 自动续签免费 SSL 证书", "使用上方「网关访问域名」自动创建 ESA 解析/回源并申请免费证书", show="esa_enabled"),
