@@ -1,3 +1,7 @@
+## 2026-12-26 — v2.11.1
+
+- 修复内嵌网关读取 `hub_gateway_secret_enc` 时 `setting_get` 已解密又被 `dec_secret` 二次解密，导致 Hub 一直显示未配置/未就绪的问题。
+
 ## 2026-12-26 — v2.11.0
 
 - **架构收口：Hub 是必须的中心服务，不存在“可选 Hub”。** 插件配置表单移除 Hub 地址/Gateway ID/Gateway Secret 字段（旧配置自动清理）；小程序 AppID/AppSecret/订阅模板 ID 只在 Hub 管理页配置。
