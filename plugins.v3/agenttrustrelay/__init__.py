@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.3"
+    plugin_version = "2.10.4"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -684,13 +684,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         return confirmed, source, ((note + "；") if note else "") + f"发现新 IPv6 {candidate}，等待下一次低频确认"
 
     def _cert_domains(self) -> List[str]:
-        """返回需要申请免费证书的域名（回源访问域名 + DDNS 域名，去重）。"""
-        domains: List[str] = []
-        for value in (self._origin_domain or self._ddns_domain, self._ddns_domain):
-            domain = str(value or "").strip().lower().rstrip(".")
-            if domain and domain not in domains:
-                domains.append(domain)
-        return domains
+        """返回需要申请免费证书的域名：只申请对外访问的网关访问域名；隐藏回源子域名仅 ESA 边缘 HTTP 回源，不对外提供 HTTPS。"""
+        domain = str(self._origin_domain or self._ddns_domain or "").strip().lower().rstrip(".")
+        return [domain] if domain else []
 
     def _save_certificate(self, result: Dict[str, Any], domains: List[str]) -> Dict[str, Any]:
         """把证书 PEM 和元数据保存到本地磁盘与插件数据中；不保存私钥（ESA 不导出）。"""
