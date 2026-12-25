@@ -58,7 +58,6 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | `gateway_domain` / `origin_port` | 空 / 3000 | 网关访问域名（只需填一个，绑定二维码、ESA 回源与证书统一使用；回源子域名自动派生）、MoviePilot 端口 |
 | `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 线路二 IPv6 文件：线路一（容器内测速站）失败时读取；主通道为线路一 |
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
-| `public_base_url` | 空 | 仅内嵌网关开启时显示；内置网关公开地址，用于生成绑定二维码，留空自动使用回源域名 |
 
 | 智能助手权限 | — | 统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制 |
 

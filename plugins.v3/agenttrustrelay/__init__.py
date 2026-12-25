@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.11.2"
+    plugin_version = "2.12.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -1595,7 +1595,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "props": {
                     "type": "success" if status["connected"] else "warning",
                     "variant": "tonal",
-                    "text": f"{'内嵌网关' if self._gateway_enabled else '外部网关'}连接：{'已连接' if status['connected'] else '未连接'} · 站点 {status['site_id']} · 已绑定设备 {status['devices']} 台",
+                    "text": f"{'内嵌网关' if self._gateway_enabled else '外部网关'}连接：{'已连接' if status['connected'] else '未连接'} · 已绑定设备 {status['devices']} 台",
                 },
             }
         ]
@@ -1697,13 +1697,13 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             })
             if members:
                 rows = []
+                auth_text = {"inherit": "跟随站点", "pending": "待授权", "approved": "允许", "denied": "禁止"}
                 for member in members:
                     rows.append({
                         "component": "tr",
                         "content": [
                             {"component": "td", "text": str(member.get("openid") or "")},
-                            {"component": "td", "text": "管理员" if member.get("role") == "owner" else "普通用户"},
-                            {"component": "td", "text": str(member.get("auth_status") or "inherit")},
+                            {"component": "td", "text": auth_text.get(str(member.get("auth_status") or "inherit"), "跟随站点")},
                             {"component": "td", "text": str(member.get("devices") or 0)},
                         ],
                     })
@@ -1713,7 +1713,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     "content": [
                         {"component": "thead", "content": [{"component": "tr", "content": [
                             {"component": "th", "text": "已绑定用户标识"},
-                            {"component": "th", "text": "角色"},
                             {"component": "th", "text": "用户授权"},
                             {"component": "th", "text": "设备数"},
                         ]}]},
