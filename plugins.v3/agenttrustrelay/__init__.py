@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.2"
+    plugin_version = "2.10.3"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -644,6 +644,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             probe = {}
         confirmed = self._valid_global_ipv6(probe.get("confirmed") or state.get("ipv6") or "")
         ip, err = self._probe_public_ipv6()
+        # _probe_public_ipv6 会单独保存 last_ip/last_error；重新读取避免旧字典覆盖线路一探测结果
+        probe = self.get_data("ipv6_probe_state") or {}
+        if not isinstance(probe, dict):
+            probe = {}
         candidate, source, note = "", "", ""
         if ip:
             candidate, source = ip, "speedtest"
