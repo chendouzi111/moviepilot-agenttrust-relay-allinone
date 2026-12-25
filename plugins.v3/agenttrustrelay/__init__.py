@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.10.4"
+    plugin_version = "2.10.5"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -799,7 +799,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                     pass
                 logger.warning(f"微信互联网关版：免费 SSL 证书自动申请/续签失败：{error}")
 
-    def renew_certificate(self, force: bool = True) -> Dict[str, Any]:
+    def renew_certificate(self, force: bool = False) -> Dict[str, Any]:
         """手动续签证书；返回统一结果字典。"""
         if not self._esa_enabled:
             return {"success": False, "message": "ESA 自动配置未开启"}
@@ -1109,7 +1109,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         nonce = str((payload or {}).get("nonce") or "")
         if not self._page_nonce or not nonce or not secrets.compare_digest(nonce, self._page_nonce):
             return {"success": False, "message": "页面已刷新或授权已失效，请重新打开插件页后再试"}
-        return self.renew_certificate(force=True)
+        return self.renew_certificate(force=False)
 
     def get_api(self) -> List[Dict[str, Any]]:
         return [
