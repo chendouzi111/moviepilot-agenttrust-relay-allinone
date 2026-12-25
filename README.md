@@ -22,14 +22,14 @@
 | 微信直连标准版 | `AgentTrust` / MP小程序直连版 | 小程序直连 MoviePilot | 否 | 否 |
 | 微信直连网关版 | `AgentTrustGateway` / MP小程序直连版 | 小程序直连 MoviePilot + ESA 边缘网关 | 否 | 可选（开关，默认关） |
 
-当前版本：**2.5.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
+当前版本：**2.6.0**（版本历史见 [docs/versions.md](docs/versions.md)）。
 
 ## 安装教程
 
 ### 方式 A：插件市场索引（推荐）
 
 1. 在 MoviePilot 插件市场添加索引仓库：`https://github.com/chendouzi111/MoviePilot-Plugins`。
-2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.5.0。
+2. 搜索「微信互联网关版」，安装 `AgentTrustRelay`，版本 2.6.0。
 3. 插件依赖会在安装/启动时自动处理；插件内置依赖在 `plugins.v3/agenttrustrelay/vendor/` 和 `deps/` 中，无需额外安装第三方插件。
 
 ### 方式 B：直接本仓库安装

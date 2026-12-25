@@ -11,7 +11,7 @@
 1. MoviePilot → 插件管理 → 插件市场源，添加或确认已有：
    `https://github.com/chendouzi111/MoviePilot-Plugins`
 2. 在插件市场搜索「微信互联网关版」或插件 ID `AgentTrustRelay`。
-3. 选择版本 `2.5.0` 安装；启用插件。
+3. 选择版本 `2.6.0` 安装；启用插件。
 4. 插件内嵌依赖（nacl、qrcode、PT 保号规则、独立签到核心 `deps/ptsignin_core`）已打包在插件目录，不需要额外安装 `PTDepilerMp`/`PTSiteSignIn` 等插件。
 
 ## 3. 从本仓库安装
@@ -76,7 +76,7 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 
 ## 7. 安装后验证
 
-- 插件列表：`GET /api/v1/plugin/?state=installed&query=AgentTrustRelay` 显示版本 `2.5.0`。
+- 插件列表：`GET /api/v1/plugin/?state=installed&query=AgentTrustRelay` 显示版本 `2.6.0`。
 - 状态：`GET /api/v1/plugin/AgentTrustRelay/relay/status` 返回 `enabled=true`、`connected=true`。
 - 插件页二维码可生成；小程序扫码绑定成功。
 - 打开 ESA 开关时，插件页显示证书卡片；可点击「立即续签证书」手动触发。
