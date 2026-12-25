@@ -45,7 +45,7 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 | 定时自动站点签到 | 按需 | 可选，日期留空=每天 |
 | 启用 ESA 自动配置 | 默认关 | 需要时再打开；打开后才显示阿里云/域名/证书配置 |
 
-保存后重新打开插件页，确认显示「内嵌网关连接：已连接」，并出现绑定二维码。
+保存后插件页会即时显示「内嵌网关连接：已连接」，并出现绑定二维码。
 
 ## 5. 内嵌网关 vs 外部网关
 
@@ -56,7 +56,7 @@ cp -r plugins.v3/agenttrustrelay /你的配置目录/local-plugins/plugins.v3/
 ## 6. 启用 ESA 自动配置（可选）
 
 1. 打开「启用 ESA 自动配置」开关，下方 ESA 字段会立即显示，填写后保存即可（无需保存后重开）。
-2. 打开内嵌网关管理页（插件页顶部按钮），在「中心服务 Hub」填写 Hub 地址、Gateway ID、Gateway Secret（必须）。
+2. 打开内嵌网关管理页（插件页顶部按钮/卡片，第一次进入需先设置管理员账号和密码），在「中心服务 Hub」填写 Hub 地址、Gateway ID、Gateway Secret（必须）。
 2. 填写：
    - 阿里云 AccessKey ID / Secret（建议使用最小权限 RAM 用户：ESA 与 Aliyun DNS 所需权限）；
    - 网关访问域名（如 `mp.example.com`）、回源端口（MoviePilot 端口，默认 3000）；回源子域名由插件自动派生，无需填写 DDNS 域名；
