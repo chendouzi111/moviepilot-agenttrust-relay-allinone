@@ -1,3 +1,10 @@
+## 2026-12-25 — v2.9.0
+
+- 架构收口：内置网关固定接入中心服务 Hub，只负责小程序到 MoviePilot 的加密中转、站点配对与连接器；小程序 AppID、AppSecret、订阅消息模板 ID 统一只在 Hub 管理页配置。
+- 插件配置表单移除 `wx_appid`、`wx_appsecret`、`wx_template_id` 与 `hub_enabled` 开关；旧配置在初始化时自动清理。
+- 内嵌网关管理页移除小程序配置区域，只保留 Gateway 公开地址、站点授权与 Hub 连接信息。
+- 未配置 Hub 时插件页提示先填写 Hub 地址、Gateway ID、Gateway Secret，避免误以为仍需在插件内填写小程序信息。
+
 ## 2026-12-25 — v2.8.0
 
 - ESA IPv6 改为双通道获取：优先在容器内低频（最多每 10 分钟一次）访问测速站 `result.php` 获取当前出口 IPv6，失败时回退读取宿主 IPv6 文件。

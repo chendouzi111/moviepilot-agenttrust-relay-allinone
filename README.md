@@ -58,8 +58,8 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 | `ddns_domain` / `origin_domain` / `origin_port` | 空 / 空 / 3000 | DDNS 域名、回源/小程序访问域名、MoviePilot 端口 |
 | `ipv6_file` | `/config/relay-allinone-host-ipv6.txt` | 回退通道：测速站获取失败时读取的宿主机 IPv6 文件；主通道为容器内每 10 分钟查询测速站 |
 | `ssl_auto_enabled` / `ssl_renew_days` | 开 / 30 | 自动申请/续签免费证书与提前续签天数 |
-| `wx_appid/wx_appsecret/wx_template_id/public_base_url` | 空 | 仅内嵌网关开启时显示；覆盖内置网关的小程序配置，留空使用部署默认配置 |
-| `hub_enabled/hub_url/hub_gateway_id/hub_gateway_secret` | 关 | 仅内嵌网关开启时显示；Hub 随网关服务一起开关 |
+| `public_base_url` | 空 | 仅内嵌网关开启时显示；内置网关公开地址，用于生成绑定二维码，留空自动使用回源域名 |
+| `hub_url/hub_gateway_id/hub_gateway_secret` | 空 | 仅内嵌网关开启时显示；内置网关固定通过 Hub 完成登录与订阅消息，小程序 AppID/AppSecret/模板 ID 只在 Hub 配置 |
 | 智能助手权限 | — | 统一由 MoviePilot 用户管理 → 用户权限 → 智能助手控制 |
 
 > 安全提示：不要将真实 AccessKey、AppSecret、域名、模板 ID 提交到公开仓库；插件页面与配置只保存在你的 MoviePilot 中。
@@ -67,12 +67,12 @@ cp -r plugins.v3/agenttrustrelay /config/local-plugins/plugins.v3/
 ## 使用教程
 
 1. 安装并启用插件；保持「启用内嵌网关服务」开启时，插件自动启动内置 Relay Gateway 与连接器。
-2. 在插件页确认「内嵌网关连接：已连接」并生成绑定二维码。
+2. 在插件页填写 Hub 地址、Gateway ID、Gateway Secret，确认「内嵌网关连接：已连接」并生成绑定二维码（小程序 AppID/AppSecret/订阅消息模板 ID 只在 Hub 管理页配置）。
 3. 打开「MP小程序公共版」→「绑定 NAS」扫描二维码，核对本次安全码后确认绑定。
 4. 进入 NAS → 使用 MoviePilot 账号登录，即可使用授信/通知/微信订阅推送/站点状态/签到/保号/插件管理/系统状态等功能。
 5. 如需公网自建 ESA：打开 `esa_enabled` 并填写阿里云密钥、DDNS 域名、回源域名；插件会通过双通道获取 IPv6，自动维护 AAAA 记录、Aliyun DNS CNAME、回源规则并申请/续签免费 SSL 证书（本地保存证书公钥 `cert.pem` 与 `meta.json`；ESA 不导出私钥）。
 6. 要让容器内测速站通道工作，需给 MoviePilot 容器接入一个 `enable_ipv6: true` 的 Docker 网络（默认 `gateway_mode_ipv6=nat`，容器出站由 Docker NAT 成宿主机 IPv6）；未启用时插件会自动回退宿主 IPv6 文件。
-6. 不用内嵌网关时关闭 `gateway_enabled`，按「微信互联标准版」填写外部网关域名即可；此时 Hub 与内置小程序配置区域不显示且不生效。
+6. 不用内嵌网关时关闭 `gateway_enabled`，按「微信互联标准版」填写外部网关域名即可；此时 Hub 配置区域不显示且不生效。
 
 完整使用说明：[docs/usage.md](docs/usage.md)。
 

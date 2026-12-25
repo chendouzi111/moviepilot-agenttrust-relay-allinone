@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.8.0"
+    plugin_version = "2.9.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -123,13 +123,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     _cert_dir = "/config/relay-allinone/certs"
     _cert_lock = threading.RLock()
     _page_nonce = ""
-    _wx_appid = ""
-    _wx_secret = ""
-    _wx_template_id = ""
     _public_base_url = ""
-    _wx_default_appid = ""
-    _wx_default_secret = ""
-    _wx_default_template_id = ""
     _plugin_dir = _PKG_DIR
 
     def init_plugin(self, config: Optional[dict] = None):
@@ -160,14 +154,17 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             self.init_trust_config({})
             return
         legacy_wx_keys = [
-            key for key in ("wechat_appid", "wechat_appsecret", "wechat_template_id", "wechat_state", "hub_legacy_openid")
+            key for key in (
+                "wechat_appid", "wechat_appsecret", "wechat_template_id", "wechat_state", "hub_legacy_openid",
+                "wx_appid", "wx_appsecret", "wx_template_id", "hub_enabled",
+            )
             if key in config
         ]
         if legacy_wx_keys:
             clean_config = {key: value for key, value in config.items() if key not in legacy_wx_keys}
             try:
                 self.update_config(clean_config)
-                logger.info(f"微信互联网关版：已从插件配置移除旧版微信密钥项 {legacy_wx_keys}")
+                logger.info(f"微信互联网关版：已从插件配置移除旧版小程序配置项 {legacy_wx_keys}（AppID/密钥/模板统一在 Hub）")
             except Exception as error:  # noqa: BLE001
                 logger.warning(f"微信互联网关版：清理旧版微信配置失败：{error}")
             config = clean_config
@@ -192,7 +189,8 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 logger.warning(f"微信互联网关版：自动签到时间配置无效：{err}")
             else:
                 self._auto_signin_cron = cron
-        self._hub_enabled = bool(config.get("hub_enabled")) and self._gateway_enabled
+        # 内置网关固定通过 Hub 完成小程序登录与订阅消息；小程序 AppID/密钥/模板只保存在 Hub
+        self._hub_enabled = self._gateway_enabled
         self._hub_url = str(config.get("hub_url") or "https://relay.example.com/hub").strip().rstrip("/")
         self._hub_gateway_id = str(config.get("hub_gateway_id") or "").strip()
         self._hub_gateway_secret = str(config.get("hub_gateway_secret") or "").strip()
@@ -214,11 +212,6 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         except (TypeError, ValueError):
             self._ssl_renew_days = 30
         self._cert_dir = str(config.get("cert_dir") or "/config/relay-allinone/certs").strip() or "/config/relay-allinone/certs"
-        self._load_wx_defaults()
-        # 插件设置里的 wx_* 字段只表示覆盖值；为空时使用隐藏的部署默认小程序配置
-        self._wx_appid = str(config.get("wx_appid") or "").strip() or self._wx_default_appid
-        self._wx_secret = str(config.get("wx_appsecret") or "").strip() or self._wx_default_secret
-        self._wx_template_id = str(config.get("wx_template_id") or "").strip() or self._wx_default_template_id
         self._public_base_url = str(config.get("public_base_url") or "").strip().rstrip("/")
         self.init_trust_config(config)
         self._prepare_identity()
@@ -480,22 +473,11 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             logger.error(f"微信互联网关版：注册后台服务失败：{error}")
         return services
 
-    def _load_wx_defaults(self) -> None:
-        """读取部署默认小程序配置（不出现在插件设置表单中，仅用于被设置覆盖前的默认值）。"""
-        self._wx_default_appid = ""
-        self._wx_default_secret = ""
-        self._wx_default_template_id = ""
-        try:
-            with open("/config/relay-allinone/wx-default.json", "r") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                self._wx_default_appid = str(data.get("appid") or "").strip()
-                self._wx_default_secret = str(data.get("appsecret") or "").strip()
-                self._wx_default_template_id = str(data.get("template_id") or "").strip()
-        except Exception:
-            pass
-
     # ------------------------------------------------------------------ all-in-one embedded gateway
+    def _hub_config_ready(self) -> bool:
+        """内置网关是否已配置 Hub 连接（小程序信息只在 Hub 保存）。"""
+        return bool(self._hub_url and self._hub_gateway_id and self._hub_gateway_secret)
+
     def _gateway_env(self) -> Dict[str, str]:
         base_dir = "/config/relay-allinone"
         try:
@@ -512,13 +494,9 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "RELAY_MASTER_KEY_FILE": os.path.join(base_dir, "master.key"),
                 "RELAY_PUBLIC_BASE_URL": public,
                 "RELAY_NEW_SITE_AUTH_DEFAULT": "approved",
-                "RELAY_WX_APPID": self._wx_appid,
-                "RELAY_WX_SECRET": self._wx_secret,
-                "RELAY_WX_TEMPLATE_ID": self._wx_template_id,
-                "RELAY_WX_STATE": "formal",
                 "RELAY_EMBEDDED_HOST": "127.0.0.1",
                 "RELAY_EMBEDDED_PORT": str(self._gw_port),
-                "RELAY_HUB_ENABLED": "1" if (self._gateway_enabled and self._hub_enabled) else "0",
+                "RELAY_HUB_ENABLED": "1" if self._gateway_enabled else "0",
                 "RELAY_HUB_URL": self._hub_url,
                 "RELAY_HUB_GATEWAY_ID": self._hub_gateway_id,
                 "RELAY_HUB_GATEWAY_SECRET": self._hub_gateway_secret,
@@ -1335,18 +1313,14 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "props": {
                     "type": "info",
                     "variant": "tonal",
-                    "text": "内嵌网关服务已开启：插件会自动启动内置 Relay Gateway，连接器使用本插件服务地址。下面的小程序配置与 Hub 属于网关服务，随内嵌网关一起启用/关闭；留空使用部署默认小程序配置。",
+                    "text": "内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器服务；小程序 AppID、AppSecret、订阅消息模板 ID 统一在中心服务 Hub 配置，插件内不再填写，也不保存小程序密钥。",
                 },
             })
             content.append({
                 "component": "VRow",
                 "content": [
-                    field("wx_appid", "小程序 AppID", "默认小程序 AppID"),
-                    field("wx_appsecret", "小程序 AppSecret", "默认小程序 AppSecret", "password"),
-                    field("wx_template_id", "订阅消息模板 ID", "订阅消息模板 ID"),
-                    field("public_base_url", "小程序访问基础地址", f"https://mp.example.com/api/v1/plugin/{self.__class__.__name__}"),
-                    switch("hub_enabled", "启用中心服务 Hub（多网关共用 MP小程序公共版）", "Hub 随网关服务开启/关闭；开启后登录与订阅消息经 Hub，AppSecret 只保存在 Hub"),
-                    field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）"),
+                    field("public_base_url", "内置网关公开地址（选填）", f"https://mp.example.com/api/v1/plugin/{self.__class__.__name__}", "text", "用于生成绑定二维码；留空自动使用回源域名，不是小程序 AppID"),
+                    field("hub_url", "Hub 地址", "https://relay.example.com/hub", "text", "中心服务 API 地址（不是网关公开地址）；小程序 AppID/密钥/模板在 Hub 管理页配置"),
                     field("hub_gateway_id", "Gateway ID", "在 Hub 管理页创建网关后获得"),
                     field("hub_gateway_secret", "Gateway Secret", "创建网关时只显示一次的密钥", "password"),
                 ],
@@ -1399,14 +1373,10 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
             "ipv6_file": "/config/relay-allinone-host-ipv6.txt",
             "ssl_auto_enabled": True,
             "ssl_renew_days": 30,
-            "wx_appid": "",
-            "wx_appsecret": "",
-            "wx_template_id": "",
             "public_base_url": "",
             "auto_signin_enabled": False,
             "auto_signin_date": "",
             "auto_signin_time": "08:00",
-            "hub_enabled": False,
             "hub_url": "https://relay.example.com/hub",
             "hub_gateway_id": "",
             "hub_gateway_secret": "",
@@ -1529,6 +1499,18 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                         "type": "info",
                         "variant": "tonal",
                         "text": "正在连接 Gateway（检查 Gateway 地址与网络）。连接成功后刷新本页即可生成绑定二维码。",
+                    },
+                }
+            )
+            return comps
+        if self._gateway_enabled and not self._hub_config_ready():
+            comps.append(
+                {
+                    "component": "VAlert",
+                    "props": {
+                        "type": "warning",
+                        "variant": "tonal",
+                        "text": "内置网关只做小程序到 MoviePilot 的中转与配对，小程序 AppID、AppSecret、订阅消息模板 ID 统一在 Hub 配置。请先在插件配置中填写 Hub 地址、Gateway ID 和 Gateway Secret，再回来生成绑定二维码。",
                     },
                 }
             )

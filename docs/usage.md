@@ -60,10 +60,11 @@
 
 - 修改 `site_name` 并保存；连接器重连时上报新名称（全局唯一性由网关校验）。
 
-### 多网关 Hub（仅内嵌网关开启时可用）
+### 中心服务 Hub（内嵌网关开启时固定启用）
 
-- 打开「启用中心服务 Hub」，填写 Hub 地址、Gateway ID、Gateway Secret；登录与订阅消息走 Hub，小程序 AppSecret 仅保存在 Hub。
-- 关闭内嵌网关时 Hub 自动停用；不再提供旧 openid 数据迁移开关。
+- 内嵌网关只负责小程序到 MoviePilot 的加密中转、站点配对与连接器；登录换 uid、订阅配额与消息推送固定走 Hub。
+- 在插件配置中填写 Hub 地址、Gateway ID、Gateway Secret；小程序 AppID、AppSecret、订阅消息模板 ID 只在 Hub 管理页配置，插件与内置网关都不保存。
+- 关闭内嵌网关时 Hub 配置随之停用；不再提供旧 openid 数据迁移开关。
 
 ## 7. 排错
 

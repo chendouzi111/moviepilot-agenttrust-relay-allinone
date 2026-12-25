@@ -339,12 +339,12 @@ def site_public_dict(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def wx_default_config() -> Dict[str, str]:
-    # 服务端 env 中是部署者自己的默认小程序；管理页填写的新值写入 *_override 覆盖它
+    # 微信互联网关版：小程序 AppID/AppSecret/模板 ID 统一只在 Hub 保存，网关本地始终为空
     return {
-        "appid": setting_get("wx_appid_override", WX_APPID).strip(),
-        "secret": setting_get("wx_appsecret_override", WX_SECRET).strip(),
-        "template_id": setting_get("wx_template_id_override", WX_TEMPLATE_ID).strip(),
-        "state": setting_get("wx_state", WX_STATE).strip() or "formal",
+        "appid": "",
+        "secret": "",
+        "template_id": "",
+        "state": "formal",
         "public_base_url": setting_get("public_base_url_override", PUBLIC_BASE_URL).strip().rstrip("/"),
     }
 
@@ -1205,21 +1205,18 @@ td input,td select{width:100%;font-size:12px;padding:5px}
 <label>密码</label><input id="lp" type="password" autocomplete="current-password" style="width:100%" placeholder="密码">
 <p class="muted" id="loginMsg"></p><button id="loginBtn" style="width:100%">登录</button></div>
 <div id="app"><div style="display:flex;justify-content:space-between;align-items:center"><h1>微信互联网关版 · 网关管理</h1><button class="sec" id="logout">退出</button></div>
-<div class="card"><h2>默认小程序配置（仅显示已覆盖的值；留空使用默认）</h2>
-<div class="row"><div><label>AppID</label><input id="s_appid" placeholder="可留空，填入覆盖当前"></div>
-<div><label>AppSecret（留空不修改）</label><input id="s_secret" placeholder="已加密保存，留空不修改"></div>
-<div><label>订阅模板 ID</label><input id="s_tpl" placeholder="可留空，填入覆盖当前"></div>
-<div><label>Gateway 公开地址</label><input id="s_base" placeholder="可留空，填入覆盖当前"></div>
+<div class="card"><h2>网关公开地址与站点授权</h2>
+<div class="row"><div><label>Gateway 公开地址</label><input id="s_base" placeholder="可留空，自动使用回源域名"></div>
 <div><label>新站点使用默认配置时</label><select id="s_new"><option value="pending">待授权</option><option value="approved">默认已授权</option></select></div></div>
+<p class="muted">小程序 AppID、AppSecret、订阅消息模板 ID 不在网关保存，统一在中心服务 Hub 管理。</p>
 <div style="margin-top:10px"><button id="saveSettings">保存配置</button> <span class="muted" id="setMsg"></span></div></div>
 
-<div class="card"><h2>中心服务 Hub（多网关共用 MP小程序公共版时使用）</h2>
-<div class="row"><div><label>启用 Hub 模式</label><select id="h_enabled"><option value="0">关闭（本地小程序配置）</option><option value="1">开启</option></select></div>
-<div><label>Hub 地址</label><input id="h_url" placeholder="https://relay.example.com/hub"></div>
+<div class="card"><h2>中心服务 Hub（小程序信息统一在 Hub 配置）</h2>
+<div class="row"><div><label>Hub 地址</label><input id="h_url" placeholder="https://relay.example.com/hub"></div>
 <div><label>Gateway ID</label><input id="h_gid" placeholder="在 Hub 管理页创建网关后获得"></div>
 <div><label>Gateway Secret（留空不修改）</label><input id="h_secret" placeholder="已加密保存，留空不修改"></div>
 </div>
-<p class="muted">开启后登录和订阅消息经 Hub；AppSecret 只保存在 Hub，网关不再保存 openid。由环境变量配置时此卡片只读。</p>
+<p class="muted">内置网关只负责小程序到 MoviePilot 的加密中转与配对；登录换 uid、订阅配额与消息推送经 Hub，小程序 AppID/AppSecret/模板 ID 只保存在 Hub。由环境变量配置时此卡片只读。</p>
 <div style="margin-top:10px"><button id="saveHub">保存 Hub 配置</button> <span class="muted" id="hubMsg"></span></div></div>
 
 <div class="card"><h2>管理员账号</h2>
@@ -1251,18 +1248,15 @@ document.getElementById('logout').onclick=async()=>{try{await api('/api/admin/lo
 function showApp(){document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';load();}
 async function boot(){try{const d=await api('/api/admin/me');csrf=d.csrf;showApp();}catch(e){await checkStatus();}}
 async function load(){const d=await api('/api/admin/overview');SITES=d.sites||[];
- s_appid.value=(d.defaults&&d.defaults.appid)||'';s_secret.value='';s_tpl.value=(d.defaults&&d.defaults.template_id)||'';s_base.value=(d.defaults&&d.defaults.public_base_url)||'';s_new.value=(d.defaults&&d.defaults.new_site_auth)||'pending';
+ s_base.value=(d.defaults&&d.defaults.public_base_url)||'';s_new.value=(d.defaults&&d.defaults.new_site_auth)||'pending';
  document.getElementById('a_user').value=(d.admin&&d.admin.username)||'';
- const h=d.hub||{};document.getElementById('h_enabled').value=h.enabled?'1':'0';document.getElementById('h_url').value=h.url||'';document.getElementById('h_gid').value=h.gateway_id||'';document.getElementById('h_secret').value='';
+ const h=d.hub||{};document.getElementById('h_url').value=h.url||'';document.getElementById('h_gid').value=h.gateway_id||'';document.getElementById('h_secret').value='';
  document.getElementById('h_secret').placeholder=h.secret_configured?'已加密保存，留空不修改':'未配置';
- for(const id of ['h_enabled','h_url','h_gid','h_secret','saveHub']){document.getElementById(id).disabled=!!h.env_locked;}
- document.getElementById('s_appid').placeholder=d.defaults.appid_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
- document.getElementById('s_secret').placeholder=d.defaults.secret_overridden?'已覆盖并加密保存，留空不修改':(d.defaults.secret_configured?'留空使用默认小程序密钥':'未配置，可填写 AppSecret');
- document.getElementById('s_tpl').placeholder=d.defaults.template_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
- document.getElementById('s_base').placeholder=d.defaults.public_base_url_overridden?'已覆盖，清空并保存恢复默认':'留空使用默认小程序配置';
+ for(const id of ['h_url','h_gid','h_secret','saveHub']){document.getElementById(id).disabled=!!h.env_locked;}
+ document.getElementById('s_base').placeholder=d.defaults.public_base_url_overridden?'已覆盖，清空并保存恢复默认':'留空自动使用回源域名';
  renderTable();renderAudit(d.audit||[]);}
-document.getElementById('saveSettings').onclick=async()=>{try{const body={wx_appid:val('s_appid'),wx_appsecret:val('s_secret'),wx_template_id:val('s_tpl'),public_base_url:val('s_base'),new_site_auth:val('s_new')};await api('/api/admin/settings',{method:'PUT',body:JSON.stringify(body)});document.getElementById('setMsg').textContent='已保存';await load();}catch(e){document.getElementById('setMsg').textContent=e.message;}};
-document.getElementById('saveHub').onclick=async()=>{try{const body={hub_enabled:val('h_enabled')==='1',hub_url:val('h_url'),hub_gateway_id:val('h_gid')};const sec=val('h_secret');if(sec)body.hub_gateway_secret=sec;await api('/api/admin/hub',{method:'PUT',body:JSON.stringify(body)});document.getElementById('hubMsg').textContent='已保存';await load();}catch(e){document.getElementById('hubMsg').textContent=e.message;}};
+document.getElementById('saveSettings').onclick=async()=>{try{const body={public_base_url:val('s_base'),new_site_auth:val('s_new')};await api('/api/admin/settings',{method:'PUT',body:JSON.stringify(body)});document.getElementById('setMsg').textContent='已保存';await load();}catch(e){document.getElementById('setMsg').textContent=e.message;}};
+document.getElementById('saveHub').onclick=async()=>{try{const body={hub_url:val('h_url'),hub_gateway_id:val('h_gid')};const sec=val('h_secret');if(sec)body.hub_gateway_secret=sec;await api('/api/admin/hub',{method:'PUT',body:JSON.stringify(body)});document.getElementById('hubMsg').textContent='已保存';await load();}catch(e){document.getElementById('hubMsg').textContent=e.message;}};
 document.getElementById('saveAccount').onclick=async()=>{try{const body={username:val('a_user'),current_password:document.getElementById('a_cur').value,new_password:document.getElementById('a_new').value};const d=await api('/api/admin/account',{method:'PUT',body:JSON.stringify(body)});alert(d.password_changed?'账号/密码已修改，请重新登录':'账号已修改，请重新登录');location.reload();}catch(e){document.getElementById('accMsg').textContent=e.message;}};
 function renderTable(){const tb=document.querySelector('#siteTable tbody');tb.innerHTML='';
  for(const s of SITES){const ms=s.members||[];const first=ms.length?ms[0]:{openid:'',auth_status:'inherit'};const id='m_'+s.site_id;
@@ -1478,10 +1472,10 @@ def _admin_overview() -> Dict[str, Any]:
     base_ov = setting_get("public_base_url_override", "")
     return {
         "defaults": {
-            "appid": appid_ov, "appid_overridden": bool(appid_ov),
-            "secret_configured": bool(default["secret"]),
-            "secret_overridden": bool(setting_get("wx_appsecret_override", "")),
-            "template_id": tpl_ov, "template_overridden": bool(tpl_ov),
+            "appid": "", "appid_overridden": False,
+            "secret_configured": False,
+            "secret_overridden": False,
+            "template_id": "", "template_overridden": False,
             "public_base_url": base_ov, "public_base_url_overridden": bool(base_ov),
             "new_site_auth": setting_get("new_site_auth", "pending"),
         },
@@ -1538,8 +1532,6 @@ async def admin_hub_update(request: Request, payload: Dict[str, Any]):
 async def admin_settings(request: Request, payload: Dict[str, Any]):
     _admin_require(request, csrf=True)
     key_map = {
-        "wx_appid": "wx_appid_override",
-        "wx_template_id": "wx_template_id_override",
         "public_base_url": "public_base_url_override",
     }
     for key, ov_key in key_map.items():
@@ -1551,8 +1543,6 @@ async def admin_settings(request: Request, payload: Dict[str, Any]):
                 setting_set(ov_key, value)
             else:
                 setting_del(ov_key)  # 清空即恢复部署者默认小程序配置
-    if str(payload.get("wx_appsecret") or "").strip():
-        setting_set("wx_appsecret_override", str(payload["wx_appsecret"]).strip(), encrypted=True)
     if "new_site_auth" in payload:
         v = str(payload["new_site_auth"] or "")
         if v not in ("pending", "approved"):
