@@ -8,6 +8,7 @@
 """
 
 import json
+import os
 import secrets
 import re
 import threading
@@ -1052,6 +1053,42 @@ class TrustApiMixin:
             values = list(pool.map(_safe, list(endpoints.values())))
         data = {key: (values[index] if values[index] is not None else ({} if key != "cpu" else None)) for index, key in enumerate(endpoints)}
         return {"success": True, "data": data}
+
+
+    def api_admin_logs(self, length: int = 200, logfile: str = "moviepilot.log", payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
+        """读取系统日志末尾若干行（仅管理员；供小程序「实时日志」使用 Bearer 鉴权访问）。"""
+        if not self._is_admin(payload):
+            return {"success": False, "message": "仅管理员可查看系统日志"}
+        raw_name = str(logfile or "moviepilot.log").strip().replace("\\", "/").lstrip("/")
+        parts = [p for p in raw_name.split("/") if p and p not in (".", "..")]
+        if not parts or not parts[-1].lower().endswith((".log", ".txt")):
+            return {"success": False, "message": "非法日志路径"}
+        root = os.path.realpath("/config/logs")
+        full = os.path.realpath(os.path.join(root, *parts))
+        if full != root and not full.startswith(root + os.sep):
+            return {"success": False, "message": "非法日志路径"}
+        if not os.path.isfile(full):
+            return {"success": False, "message": "日志文件不存在"}
+        try:
+            limit = max(1, min(int(length or 200), 2000))
+        except Exception:  # noqa: BLE001
+            limit = 200
+        try:
+            with open(full, "rb") as fp:
+                fp.seek(0, os.SEEK_END)
+                size = fp.tell()
+                start = max(0, size - 512 * 1024)
+                fp.seek(start)
+                raw = fp.read()
+            text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+            lines = text.split("\n")
+            if start > 0 and len(lines) > 1:
+                lines = lines[1:]
+            lines = [line for line in lines if line.strip()][-limit:]
+            return {"success": True, "data": {"logfile": "/".join(parts), "lines": lines, "text": "\n".join(lines)}}
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"智能体授信：读取日志 {raw_name} 失败：{error}")
+            return {"success": False, "message": f"读取日志失败：{error}"}
 
     def api_net_check(self, payload: TokenPayload = Depends(verify_token)) -> Dict[str, Any]:
         """检测 NAS（本机）访问 GitHub 各域名的连通性与耗时。"""

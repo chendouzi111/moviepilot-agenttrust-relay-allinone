@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.13.0"
+    plugin_version = "2.13.1"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -1286,6 +1286,13 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 "methods": ["GET"],
                 "auth": "bear",
                 "summary": "系统状态摘要（仅管理员）",
+            },
+            {
+                "path": "/admin/logs",
+                "endpoint": self.api_admin_logs,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "读取系统日志（仅管理员）",
             },
             {
                 "path": "/net/check",

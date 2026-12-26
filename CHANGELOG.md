@@ -1,3 +1,8 @@
+## 2026-12-26 — v2.13.1
+
+- 新增管理员日志接口 `GET /api/v1/plugin/AgentTrustRelay/admin/logs?logfile=&length=`（Bearer + 超级管理员校验），读取 `/config/logs` 下日志末尾若干行，供小程序系统诊断「实时日志」和「插件日志」使用；不再依赖网页端资源 Cookie。
+- 日志路径仅允许 `/config/logs` 内的 `.log/.txt` 文件，长度上限 2000 行。
+
 ## 2026-12-26 — v2.13.0
 
 - 修复微信订阅消息漏推：`subscribe.added.notification` / `download.added.notification` 的事件目标用户（如不存在/未绑定的“剧集管家”）无微信绑定时，自动回退到已绑定管理员；并将 `subscribe.complete.notification` 纳入推送主题。
