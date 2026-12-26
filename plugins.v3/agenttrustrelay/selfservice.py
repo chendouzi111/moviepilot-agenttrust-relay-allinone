@@ -525,7 +525,49 @@ def signin_read_result(inst: Any = None) -> Tuple[bool, List[Dict[str, Any]]]:
     return _SIGNIN_LOCK.locked(), _load_signin_latest()
 
 
-def signin_start(allow_retry: bool = False) -> Tuple[bool, str]:
+def _notify_signin_result(inst: Any, items: List[Dict[str, Any]]) -> None:
+    """把本轮签到结果作为系统通知发送（与后宫/监护室插件一致走 post_message）。"""
+    if inst is None:
+        return
+    try:
+        from app.schemas.types import MessageType
+    except Exception:  # noqa: BLE001
+        try:
+            from app.schemas.types import NotificationType as MessageType  # type: ignore
+        except Exception:  # noqa: BLE001
+            MessageType = None
+    try:
+        success = [x for x in items if x.get("status") == "success"]
+        already = [x for x in items if x.get("status") == "already"]
+        failed = [x for x in items if x.get("status") not in ("success", "already")]
+        lines = [f"站点签到完成：✅ 成功 {len(success)} 个，⏰ 已签到 {len(already)} 个，❌ 失败 {len(failed)} 个"]
+        for item in items:
+            name = str(item.get("site") or "未知站点")
+            status = str(item.get("status") or "failed")
+            icon = "✅" if status == "success" else ("⏰" if status == "already" else "❌")
+            msg = str(item.get("message") or "").strip()
+            lines.append(f"{icon} {name}" + (f"：{msg}" if msg else ""))
+        lines.append("🕙 " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        title = "站点自动签到结果"
+        text = "\n".join(lines[-60:])
+        if MessageType is not None:
+            inst.post_message(mtype=MessageType.SiteMessage, title=title, text=text)
+        else:
+            inst.post_message(mtype="站点", title=title, text=text)
+        try:
+            from app.sdk.logging import logger
+            logger.info(f"站点签到结果通知已发送：成功 {len(success)}，已签到 {len(already)}，失败 {len(failed)}")
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as error:  # noqa: BLE001
+        try:
+            from app.sdk.logging import logger
+            logger.error(f"发送站点签到结果通知失败：{error}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def signin_start(allow_retry: bool = False, inst: Any = None) -> Tuple[bool, str]:
     """启动一次站点签到（后台线程执行，内置引擎自动签到所有启用站点）。"""
     if not _SIGNIN_LOCK.acquire(blocking=False):
         return True, "running"
@@ -534,6 +576,10 @@ def signin_start(allow_retry: bool = False) -> Tuple[bool, str]:
         try:
             items = _run_signin_all_sites()
             _save_signin_latest(items)
+            try:
+                _notify_signin_result(inst, items)
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 from app.sdk.logging import logger
 

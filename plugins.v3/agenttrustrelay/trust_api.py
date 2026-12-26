@@ -142,6 +142,7 @@ class TrustApiMixin:
     # 微信推送关注的 outbox 主题
     _PUSH_TOPICS = (
         "subscribe.added.notification",
+        "subscribe.complete.notification",
         "download.added.notification",
         "transfer.completed",
     )
@@ -465,7 +466,7 @@ class TrustApiMixin:
         """触发一次 PT 站点签到（后台线程执行，内置签到引擎覆盖全部启用站点）。"""
         if not self._is_admin(payload):
             return {"success": False, "message": "暂不可用"}
-        started, message = _selfservice.signin_start(False)
+        started, message = _selfservice.signin_start(False, inst=self)
         if message == "running":
             return {"success": True, "data": {"started": False, "running": True}}
         if not started:
@@ -1365,6 +1366,36 @@ class TrustApiMixin:
                     best_len = len(name)
         return best
 
+    def _wx_resolve_targets(self, targets: List[str], bindings: Dict[str, str]) -> List[str]:
+        """把未绑定/不存在的订阅归属用户回退到已绑定的管理员，避免插件/助手创建的订阅漏推。"""
+        bound: List[str] = []
+        for username in targets or []:
+            name = str(username or "").strip()
+            if name and name in bindings and name not in bound:
+                bound.append(name)
+        if bound:
+            return bound
+        fallback: List[str] = []
+        try:
+            from app.db.oper.user import UserOper
+            users = UserOper().list() or []
+            for user in users:
+                name = str(getattr(user, "name", "") or "").strip()
+                if not name or name not in bindings:
+                    continue
+                if getattr(user, "is_superuser", False) and getattr(user, "is_active", True):
+                    fallback.append(name)
+        except Exception as error:  # noqa: BLE001
+            logger.debug(f"智能体授信：解析管理员回退目标失败：{error}")
+        if not fallback:
+            # 没有可用管理员绑定（或查询失败）时，回退到任意已绑定用户
+            for name in bindings:
+                if name and name not in fallback:
+                    fallback.append(str(name))
+        if fallback and targets:
+            logger.info(f"智能体授信：推送目标 {list(targets)} 未绑定微信，回退到 {fallback}")
+        return fallback
+
     def _build_push_message(self, row: Any, subs: List[Any], detail_cache: Dict[str, Any]) -> Tuple[str, List[str], Dict[str, Any]]:
         """把一条 outbox 事件转成推送的 remark、目标用户与模板数据。"""
         topic = str(getattr(row, "topic", "") or "")
@@ -1499,6 +1530,7 @@ class TrustApiMixin:
                 except Exception as error:  # noqa: BLE001
                     logger.error(f"智能体授信：解析推送事件失败（id={row.id}）：{error}")
                     continue
+                targets = self._wx_resolve_targets(targets, bindings)
                 if not targets:
                     continue
                 for username in targets:

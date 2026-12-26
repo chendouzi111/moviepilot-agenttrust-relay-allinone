@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.12.2"
+    plugin_version = "2.13.0"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -401,7 +401,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
                 from . import selfservice as _ss
             except Exception:  # pragma: no cover
                 import selfservice as _ss  # type: ignore
-            started, message = _ss.signin_start(False)
+            started, message = _ss.signin_start(False, inst=self)
             self.save_data("auto_signin_last", key)
             self.save_data("auto_signin_result", {"time": key, "started": bool(started), "message": str(message)})
             logger.info(f"微信互联网关版：定时自动签到已触发 {key} ({message})")
@@ -521,12 +521,25 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         )
         return env
 
+    def _embedded_gateway_healthy(self) -> bool:
+        """检查 127.0.0.1 上是否已有健康的内嵌网关（兼容插件重载后旧进程仍占用端口）。"""
+        try:
+            url = f"http://127.0.0.1:{self._gw_port}/api/relay/healthz"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(url, timeout=2) as resp:
+                return resp.status == 200
+        except Exception:
+            return False
+
     def _start_embedded_gateway(self) -> None:
         if not self._gateway_enabled:
             return
         with self._lock:
             proc = self._gw_proc
             if proc is not None and proc.poll() is None:
+                return
+            if self._embedded_gateway_healthy():
+                # 端口上已有从上一轮插件进程遗留的健康网关，直接复用，避免反复 spawn 失败刷日志
                 return
             self._stop_embedded_gateway_locked()
             log_path = "/config/relay-allinone/gateway.log"
