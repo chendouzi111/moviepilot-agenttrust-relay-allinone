@@ -151,6 +151,8 @@ class TrustApiMixin:
     _DATA_BINDINGS = "wx_bindings"
     _DATA_QUOTA = "wx_quota"
     _DATA_CURSOR = "wx_cursor"
+    _DATA_TRANSFER_BUFFER = "wx_transfer_buffer"
+    _WX_TRANSFER_DELAY = 180
 
     def get_command(self) -> List[Dict[str, Any]]:
         """返回插件远程命令列表（本插件不提供命令）。"""
@@ -1433,6 +1435,93 @@ class TrustApiMixin:
             logger.info(f"智能体授信：推送目标 {list(targets)} 未绑定微信，回退到 {fallback}")
         return fallback
 
+    @staticmethod
+    def _wx_transfer_episode_info(row: Any) -> Tuple[str, Optional[int], List[int]]:
+        """返回入库事件的分组媒体键、季号和集号列表。"""
+        payload = dict(getattr(row, "payload", None) or {})
+        media = dict(payload.get("mediainfo") or {})
+        meta = dict(payload.get("meta") or {})
+        name = str(media.get("title") or "")
+        year = str(media.get("year") or "")
+        media_source = str(media.get("media_source") or "")
+        media_id = str(media.get("media_id") or "")
+        raw_season = meta.get("begin_season")
+        if raw_season is None:
+            raw_season = media.get("season")
+        try:
+            season = int(raw_season) if raw_season is not None else None
+        except (TypeError, ValueError):
+            season = None
+        episodes: List[int] = []
+        raw_episodes = meta.get("episode_list")
+        if isinstance(raw_episodes, list):
+            for item in raw_episodes:
+                try:
+                    episodes.append(int(item))
+                except (TypeError, ValueError):
+                    continue
+        if not episodes:
+            for key in ("begin_episode", "end_episode"):
+                value = meta.get(key)
+                if value is not None:
+                    try:
+                        episodes.append(int(value))
+                    except (TypeError, ValueError):
+                        pass
+        identity = f"{media_source}:{media_id}" if media_source and media_id else f"{name}:{year}"
+        group = f"{identity}|season:{season}"
+        return group, season, sorted(set(episodes))
+
+    @staticmethod
+    def _wx_format_episode_label(season: Optional[int], episodes: List[int]) -> str:
+        """把集号压缩为微信 thing 字段可用的 E01-E04、E06-E12 形式。"""
+        nums = sorted({int(item) for item in episodes if str(item).isdigit()})
+        if not nums:
+            return ""
+        ranges: List[Tuple[int, int]] = []
+        start = prev = nums[0]
+        for number in nums[1:]:
+            if number == prev + 1:
+                prev = number
+                continue
+            ranges.append((start, prev))
+            start = prev = number
+        ranges.append((start, prev))
+
+        def fmt(begin: int, end: int) -> str:
+            if begin == end:
+                return f"E{begin:02d}"
+            return f"E{begin:02d}-E{end:02d}"
+
+        label = "、".join(fmt(begin, end) for begin, end in ranges)
+        if season is not None and season > 0:
+            label = f"S{season:02d} {label}"
+        return label
+
+    def _wx_merge_transfer_entries(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """把同一媒体同一季的多个入库事件合并成一条订阅消息数据。"""
+        data = json.loads(json.dumps(entries[-1].get("data") or {}, ensure_ascii=False))
+        seasons = {entry.get("season") for entry in entries if entry.get("season") is not None}
+        season = next(iter(seasons)) if len(seasons) == 1 else None
+        episodes: List[int] = []
+        for entry in entries:
+            for ep in entry.get("episodes") or []:
+                try:
+                    episodes.append(int(ep))
+                except (TypeError, ValueError):
+                    continue
+        label = self._wx_format_episode_label(season, sorted(set(episodes)))
+        text = "入库完成" + (f" {label}" if label else "")
+        if len(text) > 20 and label:
+            label = self._wx_format_episode_label(None, sorted(set(episodes)))
+            text = "入库完成" + (f" {label}" if label else "")
+        data.setdefault("thing5", {"value": "入库完成"})
+        data["thing5"]["value"] = self._squeeze(text)
+        data["time6"] = {
+            "value": datetime.now(timezone(timedelta(hours=8))).strftime("%Y年%m月%d日 %H:%M")
+        }
+        return data
+
     def _build_push_message(self, row: Any, subs: List[Any], detail_cache: Dict[str, Any]) -> Tuple[str, List[str], Dict[str, Any]]:
         """把一条 outbox 事件转成推送的 remark、目标用户与模板数据。"""
         topic = str(getattr(row, "topic", "") or "")
@@ -1554,22 +1643,15 @@ class TrustApiMixin:
                     .scalars()
                     .all()
                 )
-                if not rows:
-                    return
-                subs = list(session.execute(select(Subscribe)).scalars().all())
+                subs = list(session.execute(select(Subscribe)).scalars().all()) if rows else []
             quotas = self._wx_quotas()
+            buffer = self.get_data(self._DATA_TRANSFER_BUFFER) or []
+            if not isinstance(buffer, list):
+                buffer = []
             detail_cache: Dict[str, Any] = {}
             last_id = cursor
-            for row in rows:
-                last_id = int(row.id)
-                try:
-                    remark, targets, data = self._build_push_message(row, subs, detail_cache)
-                except Exception as error:  # noqa: BLE001
-                    logger.error(f"智能体授信：解析推送事件失败（id={row.id}）：{error}")
-                    continue
-                targets = self._wx_resolve_targets(targets, bindings)
-                if not targets:
-                    continue
+
+            def deliver(remark: str, targets: List[str], data: Dict[str, Any]) -> None:
                 for username in targets:
                     openid = bindings.get(username)
                     if not openid:
@@ -1590,6 +1672,52 @@ class TrustApiMixin:
                         logger.warning(f"智能体授信：{username} 的订阅消息额度已用尽（43101）")
                     else:
                         logger.error(f"智能体授信：推送微信订阅消息失败（{username} / {remark}）：{code} {errmsg}")
+
+            for row in rows:
+                last_id = int(row.id)
+                try:
+                    remark, targets, data = self._build_push_message(row, subs, detail_cache)
+                except Exception as error:  # noqa: BLE001
+                    logger.error(f"智能体授信：解析推送事件失败（id={row.id}）：{error}")
+                    continue
+                targets = self._wx_resolve_targets(targets, bindings)
+                if not targets:
+                    continue
+                if str(getattr(row, "topic", "") or "") == "transfer.completed":
+                    group_key, season, episodes = self._wx_transfer_episode_info(row)
+                    group_key = f"{group_key}|targets:{','.join(sorted(targets))}"
+                    buffer.append(
+                        {
+                            "id": int(row.id),
+                            "ts": time.time(),
+                            "group": group_key,
+                            "remark": remark,
+                            "targets": targets,
+                            "data": data,
+                            "season": season,
+                            "episodes": episodes,
+                        }
+                    )
+                    continue
+                deliver(remark, targets, data)
+
+            if buffer:
+                now = time.time()
+                grouped: Dict[str, List[Dict[str, Any]]] = {}
+                for entry in buffer:
+                    if not isinstance(entry, dict):
+                        continue
+                    grouped.setdefault(str(entry.get("group") or ""), []).append(entry)
+                remaining: List[Dict[str, Any]] = []
+                for entries in grouped.values():
+                    last_ts = max(float(entry.get("ts") or 0) for entry in entries)
+                    if now - last_ts >= self._WX_TRANSFER_DELAY:
+                        targets = entries[-1].get("targets") or []
+                        merged = self._wx_merge_transfer_entries(entries)
+                        deliver("入库完成", list(targets), merged)
+                    else:
+                        remaining.extend(entries)
+                self.save_data(self._DATA_TRANSFER_BUFFER, remaining)
             self.save_data(self._DATA_QUOTA, quotas)
             self.save_data(self._DATA_CURSOR, last_id)
         except Exception as error:  # noqa: BLE001
