@@ -1710,8 +1710,12 @@ class TrustApiMixin:
                     grouped.setdefault(str(entry.get("group") or ""), []).append(entry)
                 remaining: List[Dict[str, Any]] = []
                 for entries in grouped.values():
-                    last_ts = max(float(entry.get("ts") or 0) for entry in entries)
-                    if now - last_ts >= self._WX_TRANSFER_DELAY:
+                    timestamps = [float(entry.get("ts") or 0) for entry in entries]
+                    last_ts = max(timestamps)
+                    first_ts = min(timestamps)
+                    # 连续入库时若只等“静默 180 秒”，新事件每分钟到达会让推送无限延后；
+                    # 同时以最早一条为上限，最迟 180 秒汇总推送一次。
+                    if now - last_ts >= self._WX_TRANSFER_DELAY or now - first_ts >= self._WX_TRANSFER_DELAY:
                         targets = entries[-1].get("targets") or []
                         merged = self._wx_merge_transfer_entries(entries)
                         deliver("入库完成", list(targets), merged)
