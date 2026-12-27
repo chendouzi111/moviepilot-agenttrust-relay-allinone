@@ -1564,7 +1564,12 @@ class TrustApiMixin:
                         break
         else:
             message = dict(payload.get("message") or {})
-            remark = "订阅成功" if topic == "subscribe.added.notification" else "开始下载"
+            if topic == "subscribe.added.notification":
+                remark = "订阅成功"
+            elif topic == "subscribe.complete.notification":
+                remark = "订阅达成"
+            else:
+                remark = "开始下载"
             username = str(message.get("username") or "")
             raw_title = str(message.get("title") or "")
             year_match = re.search(r"[（(](\d{4})[)）]", raw_title)
