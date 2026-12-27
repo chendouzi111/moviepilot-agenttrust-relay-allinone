@@ -153,6 +153,7 @@ class TrustApiMixin:
     _DATA_CURSOR = "wx_cursor"
     _DATA_TRANSFER_BUFFER = "wx_transfer_buffer"
     _WX_TRANSFER_DELAY = 180
+    _WX_TRANSFER_MAX_DELAY = 900
 
     def get_command(self) -> List[Dict[str, Any]]:
         """返回插件远程命令列表（本插件不提供命令）。"""
@@ -1656,7 +1657,8 @@ class TrustApiMixin:
             detail_cache: Dict[str, Any] = {}
             last_id = cursor
 
-            def deliver(remark: str, targets: List[str], data: Dict[str, Any]) -> None:
+            def deliver(remark: str, targets: List[str], data: Dict[str, Any]) -> bool:
+                delivered = True
                 for username in targets:
                     openid = bindings.get(username)
                     if not openid:
@@ -1666,7 +1668,8 @@ class TrustApiMixin:
                         if synced is not None:
                             quotas[username] = synced
                     if quotas.get(username, 0) <= 0:
-                        logger.debug(f"智能体授信：用户 {username} 无订阅消息额度，跳过 {remark}")
+                        logger.debug(f"智能体授信：用户 {username} 无订阅消息额度，保留待补发 {remark}")
+                        delivered = False
                         continue
                     code, errmsg = self._wx_send_subscribe(openid, data)
                     if code == 0:
@@ -1677,6 +1680,8 @@ class TrustApiMixin:
                         logger.warning(f"智能体授信：{username} 的订阅消息额度已用尽（43101）")
                     else:
                         logger.error(f"智能体授信：推送微信订阅消息失败（{username} / {remark}）：{code} {errmsg}")
+                        delivered = False
+                return delivered
 
             for row in rows:
                 last_id = int(row.id)
@@ -1718,12 +1723,18 @@ class TrustApiMixin:
                     timestamps = [float(entry.get("ts") or 0) for entry in entries]
                     last_ts = max(timestamps)
                     first_ts = min(timestamps)
-                    # 连续入库时若只等“静默 180 秒”，新事件每分钟到达会让推送无限延后；
-                    # 同时以最早一条为上限，最迟 180 秒汇总推送一次。
-                    if now - last_ts >= self._WX_TRANSFER_DELAY or now - first_ts >= self._WX_TRANSFER_DELAY:
+                    # 单条入库在静默 3 分钟后尽快推；连续入库最长 15 分钟汇总一次，
+                    # 避免每 3 分钟消耗一条微信订阅消息额度。额度为 0 时保留缓冲，补充后再补发。
+                    due = (
+                        now - last_ts >= self._WX_TRANSFER_DELAY
+                        or now - first_ts >= self._WX_TRANSFER_MAX_DELAY
+                        or (len(entries) == 1 and now - first_ts >= self._WX_TRANSFER_DELAY)
+                    )
+                    if due:
                         targets = entries[-1].get("targets") or []
                         merged = self._wx_merge_transfer_entries(entries)
-                        deliver("入库完成", list(targets), merged)
+                        if not deliver("入库完成", list(targets), merged):
+                            remaining.extend(entries)
                     else:
                         remaining.extend(entries)
                 self.save_data(self._DATA_TRANSFER_BUFFER, remaining)
