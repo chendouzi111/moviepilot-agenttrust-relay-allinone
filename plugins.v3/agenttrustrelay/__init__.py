@@ -80,7 +80,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
     plugin_name = "微信互联网关版"
     plugin_desc = "网关版：插件内置 Relay Gateway（无需公网服务器）、自动配置阿里云 ESA/DDNS 回源并监测 IPv6 变化，同时内置授信/通知/微信推送/站点签到保号等 MP小程序公共版能力。"
     plugin_icon = "agenttrustrelay.png"
-    plugin_version = "2.14.3"
+    plugin_version = "2.14.4"
     plugin_label = "工具,微信,中转"
     plugin_author = "chendouzi"
     author_url = "https://github.com/chendouzi111"
@@ -591,7 +591,7 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
 
     _IPV6_PROBE_URL = "http://test6.ustc.edu.cn/results/result.php"
     _IPV6_PROBE_INTERVAL = 600
-    _IPV6_STABLE_SECONDS = 600
+    _IPV6_STABLE_SECONDS = 180
 
     @staticmethod
     def _valid_global_ipv6(value: str) -> str:
@@ -655,18 +655,20 @@ class AgentTrustRelay(TrustApiMixin, _PluginBase):
         if not isinstance(probe, dict):
             probe = {}
         confirmed = self._valid_global_ipv6(probe.get("confirmed") or state.get("ipv6") or "")
-        ip, err = self._probe_public_ipv6()
-        # _probe_public_ipv6 会单独保存 last_ip/last_error；重新读取避免旧字典覆盖线路一探测结果
-        probe = self.get_data("ipv6_probe_state") or {}
-        if not isinstance(probe, dict):
-            probe = {}
-        candidate, source, note = "", "", ""
-        if ip:
-            candidate, source = ip, "speedtest"
+        # 宿主看门狗按当前 RA 前缀/路由源地址维护的本地 IPv6 文件优先；
+        # 它直接来自本机网络栈，不依赖外部测速站，旧前缀地址未到期也能拿到新地址。
+        candidate, source, note, err = "", "", "", ""
+        file_ip = self._read_ipv6()
+        if file_ip:
+            candidate, source = file_ip, "file"
         else:
-            file_ip = self._read_ipv6()
-            if file_ip:
-                candidate, source, note = file_ip, "file", ("测速站失败，使用宿主文件：" + err) if err else ""
+            ip, err = self._probe_public_ipv6()
+            # _probe_public_ipv6 会单独保存 last_ip/last_error；重新读取避免旧字典覆盖探测结果
+            probe = self.get_data("ipv6_probe_state") or {}
+            if not isinstance(probe, dict):
+                probe = {}
+            if ip:
+                candidate, source = ip, "speedtest"
             else:
                 note = ("测速站失败且宿主 IPv6 文件不可用：" + err) if err else "未获取到 IPv6"
         if not candidate:
